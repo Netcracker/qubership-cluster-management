@@ -15,6 +15,19 @@ releases:
     chart: kiali/kiali-operator
     version: {{ .Values.chart_version | quote }}
     inherit: [{template: warm-chart}]
+    hooks:
+      # helmfile destroy: delete the Kiali CR while the operator still runs, so that it removes the CR's finalizer;
+      # helm uninstall would remove the operator and the CR together and leave the CR stuck. Without the Kiali CRD (a
+      # deploy that stopped before kiali) there is nothing to delete; an API error fails the destroy.
+      - events: [preuninstall]
+        showlogs: true
+        command: sh
+        args:
+          - -c
+          - >-
+            crd=$(kubectl get crd kialis.kiali.io --ignore-not-found -o name) &&
+            { [ -z "$crd" ] || kubectl delete kiali {{ .Values.values.cr.name }} -n {{ .Values.values.cr.namespace }}
+            --ignore-not-found=true --wait=true --timeout=180s; }
     disableValidationOnInstall: true
     values:
       - values.yaml.gotmpl
