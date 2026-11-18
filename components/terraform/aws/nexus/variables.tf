@@ -35,6 +35,12 @@ variable "instance_type" {
 variable "nexus_version" {
   type = string
 }
+variable "nexus_archive_mirror" {
+  description = "Local lab only (ignored without local_endpoint): directory URL that serves the Nexus archive instead of download.sonatype.com. The SHA-256 is still read from Sonatype and checked."
+  type        = string
+  default     = null
+}
+
 variable "region" {
   type    = string
   default = "us-east-1"

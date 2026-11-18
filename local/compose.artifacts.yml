@@ -1,0 +1,31 @@
+# Host-wide cache of the large downloads of lab machines (today: the Nexus archive, about 500 MB), shared by every
+# lab of this Docker host. task lab:nexus-cache fills the volume (local/nexus-cache.sh, checksum before publishing)
+# and connects this server to the lab network at .249; the Nexus EC2 container downloads from there instead of
+# download.sonatype.com. Not published on the host; the server is not root, so it cannot read the partial downloads.
+# Separate from the image cache: changing one never recreates the other. lab:up never recreates a running server; after
+# a change of this file run task lab:nexus-cache-recreate when no lab runs (recreating detaches the server from their
+# networks). The volume keeps the files. Two first lab:up calls at the same moment on a host without the server can
+# both try to create it; run the one that failed again.
+name: qcm-artifact-cache
+services:
+  httpd:
+    # The lab sidecar image has busybox httpd (which serves range requests, so downloads resume); lab:up builds it.
+    image: qcm-floci-lab:local
+    pull_policy: never
+    container_name: qcm-artifact-cache
+    restart: unless-stopped
+    command: ["busybox-extras", "httpd", "-f", "-p", "8000", "-h", "/srv/artifacts"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8000"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    volumes:
+      - files:/srv/artifacts:ro
+
+volumes:
+  files:
+    name: qcm-artifact-cache
+    # Unused between lab runs: docker volume prune --all deletes it unless filtered by this label.
+    labels:
+      qcm.cache: 'true'
