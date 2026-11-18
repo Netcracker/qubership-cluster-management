@@ -1,3 +1,6 @@
+# The chart-cache hook of the releases (inherit: warm-chart): ../warm-chart-hook.yaml.
+bases: [../warm-chart-hook.yaml]
+---
 repositories:
   - name: istio
     url: {{ .Values | get "nexus_charts" "https://istio-release.storage.googleapis.com/charts" | quote }}
@@ -11,10 +14,12 @@ releases:
     createNamespace: true
     chart: istio/base
     version: {{ .Values.chart_version | quote }}
+    inherit: [{template: warm-chart}]
     values: [values-base.yaml.gotmpl]
   - name: istiod
     namespace: istio-system
     chart: istio/istiod
     version: {{ .Values.chart_version | quote }}
+    inherit: [{template: warm-chart}]
     needs: [istio-system/istio-base]
     values: [values-istiod.yaml.gotmpl]

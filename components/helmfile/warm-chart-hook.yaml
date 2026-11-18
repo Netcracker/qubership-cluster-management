@@ -1,0 +1,10 @@
+# Shared by the helmfile components (`bases:` of each helmfile.yaml.gotmpl; a release takes it with
+# `inherit: [{template: warm-chart}]`): before helm diff and upgrade, put the release's chart into helm's content cache
+# with retries (warm-chart.sh). helmfile fills in the release's chart and version when it runs the hook.
+templates:
+  warm-chart:
+    hooks:
+      - events: [prepare]
+        showlogs: true
+        command: sh
+        args: [../warm-chart.sh, '{{ .Release.Chart }}', '{{ .Release.Version }}']
