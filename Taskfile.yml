@@ -17,6 +17,10 @@ version: '3'
 
 includes:
   docs: taskfiles/docs.yml
+  # `task lint`: the quality-gate scanners (tflint, Trivy, yamllint) in their own images.
+  lint:
+    taskfile: taskfiles/lint.yml
+    dir: .
 
 vars:
   # The dev image is named after its build input, so a checkout with another Dockerfile builds another tag instead of
