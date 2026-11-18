@@ -16,7 +16,9 @@ import:
   - catalog/kubernetes/manifest-wait
 vars:
   stage: staging
-  environment: customer1-staging
+  # Environment names carry the suffix of the lab environment (-sN, none in slot 0): Floci names Docker containers
+  # and volumes after them, and labs of several checkouts share one Docker host.
+  environment: 'customer1-staging{{ env "QCM_LAB_SUFFIX" }}'
 env:
   KUBECONFIG: ../../../.local-runtime/kubeconfig-customer1-aws-staging.yaml
 helmfile:
@@ -29,6 +31,9 @@ components:
     nexus:
       metadata:
         terraform_workspace: customer1-aws-staging
+      vars:
+        # Lab only: the archive cache of the Docker host (task lab:nexus-cache); empty elsewhere.
+        nexus_archive_mirror: '{{ env "QCM_LAB_NEXUS_MIRROR" }}'
     load-balancer:
       metadata:
         terraform_workspace: customer1-aws-staging
@@ -41,13 +46,13 @@ components:
       metadata:
         terraform_workspace: customer1-aws-staging
       vars:
-        vpc_cidr: 10.40.0.0/16
+        vpc_cidr: '10.{{ add 40 (mul 16 (env "QCM_LAB_SLOT" | default "0" | atoi)) }}.0.0/16'
         subnets:
           a:
-            cidr_block: 10.40.1.0/24
+            cidr_block: '10.{{ add 40 (mul 16 (env "QCM_LAB_SLOT" | default "0" | atoi)) }}.1.0/24'
             availability_zone: us-east-1a
           b:
-            cidr_block: 10.40.2.0/24
+            cidr_block: '10.{{ add 40 (mul 16 (env "QCM_LAB_SLOT" | default "0" | atoi)) }}.2.0/24'
             availability_zone: us-east-1b
     nginx:
       metadata:
@@ -70,6 +75,15 @@ components:
       vars:
         kubeconfig_path: ../../../../.local-runtime/kubeconfig-customer1-aws-staging.yaml
   helmfile:
+    istio:
+      vars:
+        values:
+          # Lab only: the chart requests 2 GiB for istiod, which uses ~50 MiB here; with the node memory ceiling of
+          # the lab (local/compose.yml) it would not fit the node's allocatable memory.
+          pilot:
+            resources:
+              requests:
+                memory: 256Mi
     argocd:
       vars:
         values:
