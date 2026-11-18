@@ -1,3 +1,6 @@
+# The chart-cache hook of the releases (inherit: warm-chart): ../warm-chart-hook.yaml.
+bases: [../warm-chart-hook.yaml]
+---
 repositories:
   - name: argo
     url: {{ .Values | get "nexus_charts" "https://argoproj.github.io/argo-helm" | quote }}
@@ -11,5 +14,6 @@ releases:
     createNamespace: true
     chart: argo/argo-cd
     version: {{ .Values.chart_version | quote }}
+    inherit: [{template: warm-chart}]
     values:
       - values.yaml.gotmpl
