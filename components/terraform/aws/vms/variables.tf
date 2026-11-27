@@ -84,3 +84,9 @@ variable "local_endpoint" {
   type        = string
   default     = null
 }
+
+variable "backup_plan" {
+  description = "Name of the AWS Backup plan of `aws/backup` that takes the VMs (the tag `backup-plan`), or null for no backup"
+  type        = string
+  default     = null
+}

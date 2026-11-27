@@ -33,10 +33,10 @@ resource "aws_instance" "nexus" {
     tags = local.cost_tags
   }
 
-  tags = {
+  tags = merge({
     Name = "${var.environment}-nexus"
     Role = "nexus"
-  }
+  }, var.backup_plan != null ? { backup-plan = var.backup_plan } : {})
 
   user_data = replace(templatefile("${path.module}/user-data.sh.tftpl", {
     nexus_version = var.nexus_version
