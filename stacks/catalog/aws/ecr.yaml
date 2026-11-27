@@ -1,0 +1,12 @@
+# ECR repositories of the stack (components/terraform/aws/ecr). Optional: the stack lists its repositories; the
+# offline path (Nexus and the bundle) does not use ECR.
+components:
+  terraform:
+    ecr:
+      metadata:
+        component: aws/ecr
+      vars:
+        repositories: {}
+        kms_key_arn: null
+        scan_type: null
+        replication_regions: []
