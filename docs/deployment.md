@@ -125,13 +125,48 @@ offline bundle stays the source of the stack's images and packages. A stack that
 catalog and lists its repositories. ECR keeps tags immutable and scans on push; ACR gives the AKS kubelet identity
 AcrPull; CodeArtifact mirrors public sources through repositories with an external connection.
 
+## Ingress entry
+
+Traffic enters a cluster through one Gateway, `ingress/entry`, installed by the `envoy-gateway` component
+(`stacks/catalog/helmfile/envoy-gateway.yaml`): the Gateway API CRDs (standard channel), the Envoy Gateway controller
+and the Gateway with its Envoy Service. Importing that catalog also gives Argo CD, Kiali, the MinIO console, Headlamp
+and traefik their HTTPRoutes; their Services are ClusterIP. traefik stays the Ingress controller inside the cluster
+for the hosts of its route and publishes the address of the entry in the status of each Ingress.
+
+- **Service of the entry.** `entry.service.type` is LoadBalancer by default; a stack behind its own load balancer
+  sets NodePort (customer1 AWS and Azure do). The node ports are fixed: 30086 (HTTP) and 30087 (HTTPS, only with
+  `entry.tlsSecret`).
+- **istio gateway instead of Envoy.** Import `catalog/helmfile/entry-istio` after the envoy-gateway and istio
+  catalogs: istiod runs the gateway as `ingress/entry-istio`, the routes are the same. Set the `entry_service` var of
+  `aws/load-balancer` to that name, and give the load balancer a health check on a route: the istio gateway has no
+  `/healthz` of its own.
+- **Order.** Install `envoy-gateway` before istio and the applications, and remove it after them.
+- **TLS.** Unchanged: the AWS ALB terminates TLS with `certificate_arn`. An HTTPS listener on the Gateway needs a
+  `kubernetes.io/tls` Secret in the `ingress` namespace (`entry.tlsSecret`); cert-manager is not part of the stack.
+- **Kubemarine stacks.** Not covered by the lab: import the envoy-gateway catalog with `entry.service.type: NodePort`
+  and point the haproxy/keepalived balancer of the cluster at node port 30086.
+
+### Moving an existing AWS stack to the entry
+
+`aws/load-balancer` forwards every host to the entry: one target group on the entry node port replaces the target
+groups, host rules and security-group egress rules of the four consoles.
+
+1. Remove `headlamp_node_port` from the stack: the variable is gone.
+2. Deploy `envoy-gateway` and the applications again, so the HTTPRoutes exist and the console Services become
+   ClusterIP.
+3. Apply `load-balancer`. The plan replaces the target groups, listener rules and egress rules and updates the
+   listeners in place; the ALB, its security group and its DNS name stay. The consoles answer again once the apply
+   completes.
+4. Anything that used the console node ports 30080–30083 now goes through the entry (node port 30086 or the ALB).
+
 ## Load balancers
 
 Import load-balancer catalogs explicitly once backends are known.
 Azure requires resource_group_name/vpc_id from network, backend_addresses (name to private IP), and frontend/backend ports.
 GCP requires backend_instances (VM self-links), port_range, and HTTP health-check settings.
 Configure client/health-check firewall access for GCP and NSG/backend-port access for Azure.
-These components do not automatically configure AKS/GKE ingress: Kubernetes manages Service LoadBalancer resources separately.
+These components do not configure AKS/GKE ingress: point them at the node port of the entry (30086), as the Azure
+lab stack does.
 
 Helmfile templates retain laboratory settings, including anonymous Kiali access and Argo CD server.insecure.
 Agree on TLS, authentication, storage classes, and persistence before exposing them externally.
