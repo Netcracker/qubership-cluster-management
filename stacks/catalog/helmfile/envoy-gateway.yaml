@@ -1,0 +1,52 @@
+components:
+  helmfile:
+    envoy-gateway:
+      vars:
+        # gateway-helm and its digest. The CRDs of the same version are vendored in the component
+        # (components/helmfile/envoy-gateway/crds.yaml); task test fails when the two versions differ.
+        chart_version: 1.10.0
+        chart_digest: sha256:62fe8cca72a8770bb33900dd5c0990011ab98f2d6f4420c449ce44b1ca4eebe6
+        # envoy: the Envoy Gateway controller; istio: istiod (import catalog/helmfile/entry-istio).
+        class: envoy
+        # Values of the gateway-helm chart.
+        values:
+          global:
+            images:
+              envoyGateway:
+                image: docker.io/envoyproxy/gateway:v1.10.0
+              envoyProxy:
+                image: docker.io/envoyproxy/envoy:distroless-v1.40.2
+          config:
+            envoyGateway:
+              provider:
+                type: Kubernetes
+                kubernetes:
+                  # The Envoy Deployment and Service live in the namespace of the Gateway, under its name.
+                  deploy:
+                    type: GatewayNamespace
+          deployment:
+            envoyGateway:
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+        # The Gateway `entry` (charts/entry).
+        entry:
+          namespace: ingress
+          service:
+            type: LoadBalancer
+            nodePorts:
+              "80": 30086
+              "443": 30087
+          replicas: 2
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          routeNamespaces: [argocd, istio-system, storage, headlamp, traefik]
+          tlsSecret: ""
+          healthCheckPath: /healthz

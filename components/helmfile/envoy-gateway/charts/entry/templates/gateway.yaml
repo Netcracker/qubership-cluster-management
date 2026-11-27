@@ -1,0 +1,36 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: entry
+  {{- if eq .Values.class "istio" }}
+  annotations:
+    networking.istio.io/service-type: {{ .Values.service.type }}
+    {{- with .Values.service.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+{{- if not .Values.routeNamespaces }}{{ fail "entry: routeNamespaces lists no namespace" }}{{ end }}
+spec:
+  gatewayClassName: {{ .Values.class }}
+  listeners:
+    {{- range $name, $l := dict "http" (dict "protocol" "HTTP" "port" 80) "https" (dict "protocol" "HTTPS" "port" 443) }}
+    {{- if or (eq $name "http") $.Values.tlsSecret }}
+    - name: {{ $name }}
+      protocol: {{ $l.protocol }}
+      port: {{ $l.port }}
+      {{- if eq $name "https" }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: {{ $.Values.tlsSecret }}
+      {{- end }}
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: {{ $.Values.routeNamespaces | toJson }}
+    {{- end }}
+    {{- end }}

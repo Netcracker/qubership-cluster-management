@@ -52,6 +52,8 @@ charts:
   kiali: {chart: kiali-operator, version: 2.33.0, repository: https://kiali.org/helm-charts}
   minio: {chart: minio, version: 5.4.0, repository: https://charts.min.io/}
   headlamp: {chart: headlamp, version: 0.46.0, repository: https://kubernetes-sigs.github.io/headlamp/}
+  # OCI charts with the digest of the version (stacks/catalog/helmfile/envoy-gateway.yaml pins the same).
+  envoy-gateway: {chart: gateway-helm, version: 1.10.0, repository: oci://docker.io/envoyproxy, digest: "sha256:62fe8cca72a8770bb33900dd5c0990011ab98f2d6f4420c449ce44b1ca4eebe6"}
 
 # Application images, stored in Nexus under the same name (registry included); containerd on the nodes mirrors
 # every registry named here to Nexus. Includes images the charts pull at run time (Istio sidecar, Kiali server).
@@ -66,3 +68,5 @@ app_images:
   - quay.io/kiali/kiali:v2.33.0
   - docker.io/pgsty/minio:RELEASE.2026-08-04T00-00-00Z
   - ghcr.io/headlamp-k8s/headlamp:v0.46.0
+  - docker.io/envoyproxy/gateway:v1.10.0
+  - docker.io/envoyproxy/envoy:distroless-v1.40.2

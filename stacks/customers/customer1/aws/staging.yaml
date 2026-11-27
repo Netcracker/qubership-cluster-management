@@ -13,6 +13,7 @@ import:
   - catalog/helmfile/kiali
   - catalog/helmfile/minio
   - catalog/helmfile/headlamp
+  - catalog/helmfile/envoy-gateway
   - catalog/kubernetes/nginx
   - catalog/helmfile/traefik
   - catalog/kubernetes/ingress-wait
@@ -106,6 +107,13 @@ components:
             resources:
               requests:
                 memory: 256Mi
+    envoy-gateway:
+      vars:
+        entry:
+          # The ALB forwards to the node port of the entry; the lab has no cloud load balancer for Services.
+          service:
+            type: NodePort
+          replicas: 1
     argocd:
       vars:
         values:

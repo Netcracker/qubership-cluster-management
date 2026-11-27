@@ -1,0 +1,16 @@
+# GatewayClass: envoy (Envoy Gateway) or istio (istiod creates the class itself).
+class: envoy
+namespace: ingress
+# Service of the entry: type, fixed node ports (NodePort and LoadBalancer types) and annotations.
+service:
+  type: LoadBalancer
+  nodePorts: {}
+  annotations: {}
+replicas: 2
+resources: {}
+# Namespaces whose HTTPRoutes may attach to the Gateway.
+routeNamespaces: []
+# Name of a kubernetes.io/tls Secret in the entry namespace; adds the HTTPS listener.
+tlsSecret: ""
+# Path that Envoy answers with 200 for load-balancer health checks (Envoy Gateway only).
+healthCheckPath: /healthz
