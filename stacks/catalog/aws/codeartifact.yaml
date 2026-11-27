@@ -1,0 +1,11 @@
+# CodeArtifact domain and repositories of the stack (components/terraform/aws/codeartifact). Optional: the stack lists
+# its repositories; Nexus and the offline bundle do not use CodeArtifact.
+components:
+  terraform:
+    codeartifact:
+      metadata:
+        component: aws/codeartifact
+      vars:
+        repositories: {}
+        read_principals: []
+        kms_deletion_window_days: 30
