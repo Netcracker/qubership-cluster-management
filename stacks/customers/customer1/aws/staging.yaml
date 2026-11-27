@@ -36,6 +36,8 @@ components:
       vars:
         # Lab only: the archive cache of the Docker host (task lab:nexus-cache); empty elsewhere.
         nexus_archive_mirror: '{{ env "QCM_LAB_NEXUS_MIRROR" }}'
+        # The lab has no aws/backup component: no backup tag.
+        backup_plan: null
     load-balancer:
       metadata:
         terraform_workspace: customer1-aws-staging

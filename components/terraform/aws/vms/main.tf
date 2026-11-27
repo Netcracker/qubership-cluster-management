@@ -66,10 +66,10 @@ resource "aws_instance" "vm" {
     tags = local.cost_tags
   }
 
-  tags = {
+  tags = merge({
     Name = "${var.environment}-${each.key}"
     Role = join(",", concat([var.name], each.value.roles))
-  }
+  }, var.backup_plan != null ? { backup-plan = var.backup_plan } : {})
 
   depends_on = [
     aws_vpc_security_group_egress_rule.outbound
