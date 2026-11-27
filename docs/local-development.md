@@ -41,7 +41,7 @@ An operator task ([local/Taskfile.yml](../local/Taskfile.yml)) runs as `task ops
 ```bash
 task lab:up                                   # Floci AWS + tools container; CLOUD=azure for Floci Azure (CA trusted too)
 task lab:deploy                               # DEPLOY workflow (deploy-staging) of CUSTOMER/CLOUD
-task lab:check                                # pods and Helm releases of STACK
+task lab:check                                # pods and Helm releases of STACK, then a request through the entry Gateway
 task lab:destroy                              # DESTROY workflow (destroy-staging; destroy-infra when the state has no cluster)
 task e2e CUSTOMER=customer2                   # all of the above, what CI runs per matrix entry; without KEEP=true the
                                               # lab it leased is released at the end (a failed run keeps it for diagnostics)
@@ -94,12 +94,13 @@ Customer2 has a separate sequential deployment:
 task lab:deploy CUSTOMER=customer2
 ```
 
-It excludes Nexus/ALB. `task lab:destroy CUSTOMER=customer2` removes it.
+It excludes Nexus/ALB and runs the istio gateway as the entry (`catalog/helmfile/entry-istio`); `task e2e
+CUSTOMER=customer2` deploys, checks and destroys it, and `task lab:destroy CUSTOMER=customer2` removes it.
 
 ## AWS application endpoints
 
-Slot 0 (other slots: their ports, `task lab:env`): Floci UI `http://127.0.0.1:4500`; configured ALB routes serve
-`http://argocd.localhost`, `http://kiali.localhost`, `http://minio.localhost`, and `http://headlamp.localhost`
+Slot 0 (other slots: their ports, `task lab:env`): Floci UI http://127.0.0.1:4500; the ALB forwards to the entry Gateway, whose
+HTTPRoutes serve http://argocd.localhost, http://kiali.localhost, http://minio.localhost, and http://headlamp.localhost
 (slot N: `:QCM_LAB_ALB_PORT` after the host name).
 Nexus uses a dynamic host port discovered by OpenTofu ([Nexus readiness](#nexus-readiness-details)); do not
 hardcode 30000.
