@@ -16,10 +16,11 @@ vars:
 
 tasks:
   default:
-    desc: 'Quality gate: tflint, Trivy (misconfiguration and secrets), yamllint, identical module copies; changes nothing'
+    desc: 'Quality gate: tflint, Trivy (misconfiguration and secrets), yamllint, identical module copies, leak scan, README check; changes nothing'
     cmds:
       - task: copies
       - task: leaks
+      - task: docs
       - task: tflint
       - task: trivy
       - task: yamllint
@@ -53,6 +54,11 @@ tasks:
           if git grep --untracked -nIiE -f '{{.LEAK_EXTRA_PATTERNS}}'; then
           echo "lint:leaks: names from {{.LEAK_EXTRA_PATTERNS}} in the working tree"; exit 1; fi
         if: test -n '{{.LEAK_EXTRA_PATTERNS}}'
+
+  docs:
+    desc: 'README of every component and module: present, with a hand-written purpose, and equal to a fresh generation (task docs:check)'
+    cmds:
+      - task: :docs:check
 
   tflint:
     desc: tflint over components/terraform, child modules included (bundled terraform ruleset, .tflint.hcl)
