@@ -7,6 +7,8 @@ import:
   - catalog/helmfile/kiali
   - catalog/helmfile/minio
   - catalog/helmfile/headlamp
+  - catalog/helmfile/envoy-gateway
+  - catalog/helmfile/entry-istio
 vars:
   stage: staging
   # Environment names carry the suffix of the lab environment (-sN, none in slot 0): Floci names Docker containers
@@ -49,6 +51,13 @@ components:
             resources:
               requests:
                 memory: 256Mi
+    envoy-gateway:
+      vars:
+        entry:
+          # The lab has no cloud load balancer for Services.
+          service:
+            type: NodePort
+          replicas: 1
     argocd:
       vars:
         values:
