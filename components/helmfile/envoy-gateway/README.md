@@ -1,8 +1,9 @@
 # envoy-gateway
 
 Installs the entry into the cluster: the Gateway API CRDs (standard channel), the Envoy Gateway controller from the
-`gateway-helm` chart into the `envoy-gateway-system` namespace, and the Gateway `entry` in the `ingress` namespace.
-The consoles attach their HTTPRoutes to that Gateway, and the cloud load balancer of a stack forwards to its Service.
+`gateway-helm` chart into the `envoy-gateway-system` namespace, and the Gateway `entry` in the `ingress` namespace. The
+consoles and traefik attach their HTTPRoutes to that Gateway, and the cloud load balancer of a stack forwards to its
+Service.
 
 ## Notes
 
@@ -32,8 +33,8 @@ The consoles attach their HTTPRoutes to that Gateway, and the cloud load balance
   release as it was; `helmfile sync` of the component once afterwards drops the CRD from the old release, and keep
   leaves it in the cluster. helmfile's `takeOwnership` is not set on these releases: it would also take CRDs that
   another installer manages, such as Gateway API CRDs that a managed cluster installs itself.
-- The catalog also sets the `route` var of `argocd`, `kiali`, `minio` and `headlamp`: each of them installs an
-  `<app>-route` release from `charts/route` when this catalog is imported.
+- The catalog also sets the `route` var of `argocd`, `kiali`, `minio`, `headlamp` and `traefik`: each of them installs
+  an `<app>-route` release from `charts/route` when this catalog is imported.
 
 <!-- BEGIN_CATALOG_DOCS -->
 ## Parameters

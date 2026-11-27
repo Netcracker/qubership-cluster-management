@@ -64,3 +64,7 @@ components:
     headlamp:
       vars:
         route: {hostnames: [headlamp.localhost], service: headlamp, port: 80}
+    traefik:
+      vars:
+        # Hosts that traefik serves behind the entry (its Ingress resources).
+        route: {hostnames: [apps.localhost, "*.apps.localhost"], service: traefik, port: 80}
