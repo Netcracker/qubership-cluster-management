@@ -327,7 +327,8 @@ nothing, Kubemarine does not reinstall, and the bundle upload skips what Nexus a
 
 `task -d local logs:run STACK="$stack" -- <command>` runs any command of this guide (a workflow, `atmos terraform
 apply ...`) with the stack secrets and, when it ends, successfully or not, writes one archive:
-`.local-runtime/logs/<stack>-<UTC time>-<pid>-<ok|failed>.tar.gz`. The console output is kept. Task fails the run
+`.local-runtime/logs/<stack>-<UTC time>-<pid>-<ok|failed>.tar.gz`. The console output is kept. Ctrl-C stops the command
+and the archive is still written; a third Ctrl-C makes Task exit at once, without it. Task fails the run
 when the command fails (exit status 201); the exit status of the command itself is in `run/summary.txt` and the
 `-failed` suffix. Every part is optional; what cannot be reached is noted in `run/collect.log` and skipped.
 

@@ -172,8 +172,127 @@ tasks:
       - sh: test -n {{.CLI_ARGS | shellQuote}}
         msg: 'Usage: task -d local logs:run STACK=<stack> -- <command>'
     cmds:
-      # The archive is made on success and on failure; the exit code of the command is kept (local/lab.sh run).
-      - cmd: '{{.AGE}} sops exec-env secrets/{{.STACK}}.yaml {{printf "bash local/lab.sh run %s %s" .STACK .CLI_ARGS | shellQuote}}'
+      # logs:exec runs in the environment of the secrets, so the command, the VM part and the upload all have them.
+      - cmd: '{{.AGE}} sops exec-env secrets/{{.STACK}}.yaml {{printf "task -d local logs:exec STACK=%s -- %s" .STACK .CLI_ARGS | shellQuote}}'
         if: test -f secrets/{{.STACK}}.yaml
-      - cmd: bash local/lab.sh run {{.STACK}} {{.CLI_ARGS}}
+      - cmd: task -d local logs:exec STACK={{.STACK}} -- {{.CLI_ARGS}}
         if: test ! -f secrets/{{.STACK}}.yaml
+
+  # The run of logs:run (no description: it is called by logs:run). The archive is made on success and on failure:
+  # logs:collect is deferred, and Task runs it after the command, also after one or two Ctrl-C (Task waits for the
+  # command). A third Ctrl-C makes Task exit at once, without the archive.
+  # Not internal: logs:run starts it as a task process of its own, in the environment of the secrets.
+  logs:exec:
+    dir: '{{.REPO}}'
+    interactive: true
+    requires: {vars: [STACK]}
+    silent: true
+    preconditions:
+      - sh: echo '{{.STACK}}' | grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$'
+        msg: 'Invalid stack name: {{.STACK}}'
+      - sh: test -n {{.CLI_ARGS | shellQuote}}
+        msg: 'Usage: task -d local logs:run STACK=<stack> -- <command>'
+    vars:
+      STARTED: {sh: date -u +%Y%m%d-%H%M%S}
+      # The process ID of this task keeps two runs of the same second apart.
+      PID: {sh: echo $$}
+      NAME: '{{.STACK}}-{{.STARTED}}-{{.PID}}'
+      DIR: '{{.REPO}}/.local-runtime/logs/{{.NAME}}'
+    cmds:
+      - mkdir -p "{{.DIR}}/run"
+      - printf '%s ' {{.CLI_ARGS | shellQuote}} >"{{.DIR}}/run/command.txt"
+      - defer: {task: logs:collect, vars: {STACK: '{{.STACK}}', NAME: '{{.NAME}}', STARTED: '{{.STARTED}}', CODE: '{{.EXIT_CODE}}'}}
+      # The console part stays in Bash: tee and the command must outlive a Ctrl-C (local/lab.sh console).
+      - bash local/lab.sh console "{{.DIR}}/run/console.log" {{.CLI_ARGS}}
+
+  # Summary, the optional parts (each noted in run/collect.log, skipped when it cannot be reached), the archive and its
+  # upload. Nothing here changes the exit status of the run.
+  logs:collect:
+    internal: true
+    silent: true
+    # A pipeline fails when any part fails (the Kubemarine copy is find | tar | tar).
+    set: [errexit, pipefail]
+    dir: '{{.REPO}}'
+    vars:
+      CODE: '{{.CODE | default "0"}}'
+      STATUS: '{{if eq .CODE "0"}}ok{{else}}failed{{end}}'
+      LOGS: '{{.REPO}}/.local-runtime/logs'
+      DIR: '{{.LOGS}}/{{.NAME}}'
+      LOG: '{{.DIR}}/run/collect.log'
+      KUBECONFIG_FILE: '{{.REPO}}/.local-runtime/kubeconfig-{{.STACK}}.yaml'
+      INSTALLER: '{{.REPO}}/.local-runtime/kubemarine/{{.STACK}}'
+      ARCHIVE: '{{.LOGS}}/{{.NAME}}-{{.STATUS}}.tar.gz'
+    cmds:
+      - 'echo "Collecting logs ({{.STATUS}}, exit code {{.CODE}})"'
+      - cmd: >-
+          { echo "stack:     {{.STACK}}"; echo "command:   $(cat "{{.DIR}}/run/command.txt")"; echo "exit code: {{.CODE}}";
+          echo "started:   {{.STARTED}} UTC"; echo "finished:  $(date -u +%Y%m%d-%H%M%S) UTC";
+          echo "commit:    $(git rev-parse --short HEAD 2>/dev/null || echo unknown)$(git diff --quiet HEAD 2>/dev/null ||
+          echo ' (with local changes)')"; } >"{{.DIR}}/run/summary.txt"
+        ignore_error: true
+      - cmd: >-
+          { echo '== config'; { mkdir -p "{{.DIR}}/config" && atmos describe stacks -s {{.STACK}} >"{{.DIR}}/config/stack.yaml"; }
+          || echo 'config: not collected'; } >>"{{.LOG}}" 2>&1
+        ignore_error: true
+      # Kubemarine: the inventory, the finalized inventory and the logs only (an allowlist: the dump also holds
+      # certificates and node files); anything named like a key or certificate is left out.
+      - cmd: >-
+          { echo '== kubemarine'; { { test -d "{{.INSTALLER}}" || { echo 'no {{.INSTALLER}}'; false; }; } &&
+          mkdir -p "{{.DIR}}/kubemarine" && (cd "{{.INSTALLER}}" && find . -maxdepth 2 -type f \( -name cluster.yaml
+          -o -name cluster_finalized.yaml -o -name '*.log' \) ! -iname '*key*' ! -name '*.pem' ! -name '*.crt' ! -name '*.conf'
+          -print0 | tar --null -T - -cf -) | tar -C "{{.DIR}}/kubemarine" -xf -; } || echo 'kubemarine: not collected'; } >>"{{.LOG}}" 2>&1
+        ignore_error: true
+      # Cluster state, events and container logs, one folder per namespace; needs the API (tunnel for VM stacks).
+      - cmd: >-
+          { echo '== kubernetes'; { { test -f "{{.KUBECONFIG_FILE}}" || { echo 'no {{.KUBECONFIG_FILE}}'; false; }; } &&
+          kubectl --kubeconfig "{{.KUBECONFIG_FILE}}" --request-timeout=10s get --raw=/readyz >/dev/null &&
+          mkdir -p "{{.DIR}}/kubernetes" &&
+          { kubectl --kubeconfig "{{.KUBECONFIG_FILE}}" get nodes,pods -A -o wide >"{{.DIR}}/kubernetes/overview.txt" 2>&1 || true; } &&
+          kubectl --kubeconfig "{{.KUBECONFIG_FILE}}" --request-timeout=60s cluster-info dump --all-namespaces
+          --output-directory="{{.DIR}}/kubernetes/dump" >/dev/null; } || echo 'kubernetes: not collected'; } >>"{{.LOG}}" 2>&1
+        ignore_error: true
+      # VM stacks: SSH through the jump host (local/lab.sh collect-vms).
+      - cmd: >-
+          { echo '== vms'; bash local/lab.sh collect-vms {{.STACK}} "{{.DIR}}" || echo 'vms: not collected'; } >>"{{.LOG}}" 2>&1
+        ignore_error: true
+      # A failed tar removes its partial archive, so that no truncated archive is uploaded.
+      - cmd: >-
+          mv "{{.DIR}}" "{{.DIR}}-{{.STATUS}}" &&
+          { tar -czf "{{.ARCHIVE}}" -C "{{.LOGS}}" {{.NAME}}-{{.STATUS}} || { rm -f "{{.ARCHIVE}}"; false; }; } &&
+          rm -rf "{{.DIR}}-{{.STATUS}}" && echo 'Logs: .local-runtime/logs/{{.NAME}}-{{.STATUS}}.tar.gz' ||
+          echo 'Cannot write the log archive; the files stay in {{.LOGS}}.' >&2
+        ignore_error: true
+      # LOGS_UPLOAD_URL (secrets/STACK.yaml or the environment) picks the storage by its form; the tools image has the AWS
+      # CLI and curl, not gcloud or az. The URL is read from the environment, so Task never prints it (an Azure SAS).
+      #   s3://bucket/prefix                                        AWS S3 (or S3-compatible with AWS_ENDPOINT_URL_S3)
+      #   https://ACCOUNT.blob.core.windows.net/CONTAINER/prefix?SAS   Azure Blob Storage, container SAS with write rights
+      #   gs://bucket/prefix                                        Google Cloud Storage through its S3-compatible API,
+      #                                                             HMAC key in LOGS_GCS_HMAC_ACCESS_ID / LOGS_GCS_HMAC_SECRET
+      - cmd: >-
+          u=${LOGS_UPLOAD_URL%/}; aws s3 cp --no-progress "{{.ARCHIVE}}" "$u/{{.NAME}}-{{.STATUS}}.tar.gz" >/dev/null &&
+          echo "Logs uploaded: $u/{{.NAME}}-{{.STATUS}}.tar.gz" || echo 'Log upload failed; the archive stays local.' >&2
+        if: test -f "{{.ARCHIVE}}" && case "${LOGS_UPLOAD_URL:-}" in s3://*) true ;; *) false ;; esac
+        ignore_error: true
+      # GCS rejects the checksum trailers that recent AWS CLI versions send by default.
+      - cmd: >-
+          u=${LOGS_UPLOAD_URL%/}; { { [ -n "${LOGS_GCS_HMAC_ACCESS_ID:-}" ] && [ -n "${LOGS_GCS_HMAC_SECRET:-}" ]; } ||
+          { echo 'gs:// needs LOGS_GCS_HMAC_ACCESS_ID and LOGS_GCS_HMAC_SECRET' >&2; false; }; } &&
+          env -u AWS_SESSION_TOKEN -u AWS_PROFILE AWS_ACCESS_KEY_ID="$LOGS_GCS_HMAC_ACCESS_ID"
+          AWS_SECRET_ACCESS_KEY="$LOGS_GCS_HMAC_SECRET" AWS_REQUEST_CHECKSUM_CALCULATION=when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION=when_required aws s3 cp --no-progress --endpoint-url https://storage.googleapis.com
+          --region auto "{{.ARCHIVE}}" "s3://${u#gs://}/{{.NAME}}-{{.STATUS}}.tar.gz" >/dev/null &&
+          echo "Logs uploaded: $u/{{.NAME}}-{{.STATUS}}.tar.gz" || echo 'Log upload failed; the archive stays local.' >&2
+        if: test -f "{{.ARCHIVE}}" && case "${LOGS_UPLOAD_URL:-}" in gs://*) true ;; *) false ;; esac
+        ignore_error: true
+      - cmd: >-
+          u=${LOGS_UPLOAD_URL%/}; curl -fsS -X PUT -H 'x-ms-blob-type: BlockBlob' -T "{{.ARCHIVE}}"
+          "${u%%\?*}/{{.NAME}}-{{.STATUS}}.tar.gz?${u#*\?}" >/dev/null &&
+          echo "Logs uploaded: ${u%%\?*}/{{.NAME}}-{{.STATUS}}.tar.gz" || echo 'Log upload failed; the archive stays local.' >&2
+        if: test -f "{{.ARCHIVE}}" && case "${LOGS_UPLOAD_URL:-}" in https://*.blob.core.windows.net/*\?*) true ;; *) false ;; esac
+        ignore_error: true
+      - cmd: >-
+          echo 'Unsupported LOGS_UPLOAD_URL: s3://..., gs://..., or an Azure Blob container URL with SAS' >&2;
+          echo 'Log upload failed; the archive stays local.' >&2
+        if: >-
+          test -f "{{.ARCHIVE}}" && case "${LOGS_UPLOAD_URL:-}" in ''|s3://*|gs://*|https://*.blob.core.windows.net/*\?*) false ;;
+          *) true ;; esac

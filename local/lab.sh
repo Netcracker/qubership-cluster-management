@@ -298,129 +298,37 @@ cmd_prepare_vms() {
     echo "$stack is ready. Kubeconfig: $kubeconfig"
 }
 
-# --- Run logs: one archive per run, collected on success and on failure (task -d local logs:run) --------------------------------------
+# --- Run logs (task -d local logs:run): the parts Task cannot do ----------------------------------------------------
 
-# Runs COMMAND (the stack secrets are already in the environment: task -d local logs:run applies them), then
-# collects logs into .local-runtime/logs/STACK-<UTC time>-<pid>-<ok|failed>.tar.gz and uploads it when LOGS_UPLOAD_URL is
-# set. Exits with the exit code of COMMAND.
-cmd_run() {
-    local stack=$1; shift; check_stack "$stack"
+# Runs COMMAND with its output on the console and in LOG; returns its exit code. Ctrl-C stops the command, not the log
+# collection that the task runs afterwards: this shell and tee ignore it, the command does not.
+cmd_console() { # log command...
+    local log=$1 code; shift
     (($#)) || die 'Usage: task -d local logs:run STACK=<stack> -- <command>'
-    local started name dir code status
-    started=$(date -u +%Y%m%d-%H%M%S)
-    # The PID keeps two runs of the same second apart.
-    dir=$RUNTIME/logs/$stack-$started-$$
-    mkdir -p "$dir/run"
-    printf '%q ' "$@" >"$dir/run/command.txt"
-    # Ctrl-C stops the command, not the log collection.
     trap 'echo "Interrupted: collecting logs" >&2' INT
     set +e
     # tee ignores Ctrl-C: it must stay up until the command (OpenTofu writing its state) has finished.
-    "$@" 2>&1 | (trap '' INT; exec tee "$dir/run/console.log")
+    "$@" 2>&1 | (trap '' INT; exec tee "$log")
     code=${PIPESTATUS[0]}
     set -e
-    trap - INT
-    ((code == 0)) && status=ok || status=failed
-    echo "Collecting logs ($status, exit code $code)"
-    # Whatever fails here (a full disk, say) must not change the exit code of the command.
-    collect_logs "$stack" "$dir" "$code" "$started" || echo "Log collection failed." >&2
-    name=$stack-$started-$$-$status
-    if mv "$dir" "$RUNTIME/logs/$name" &&
-        tar -czf "$RUNTIME/logs/$name.tar.gz" -C "$RUNTIME/logs" "$name"; then
-        rm -rf "${RUNTIME:?}/logs/$name"
-        echo "Logs: .local-runtime/logs/$name.tar.gz"
-        upload_logs "$RUNTIME/logs/$name.tar.gz" || echo "Log upload failed; the archive stays local." >&2
-    else
-        echo "Cannot write the log archive; the files stay in $RUNTIME/logs." >&2
-    fi
     return "$code"
 }
 
-collect_logs() { # stack dir exit-code started
-    local stack=$1 dir=$2 code=$3 kubeconfig=$RUNTIME/kubeconfig-$1.yaml installer=$RUNTIME/kubemarine/$1
-    local commit; commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
-    git diff --quiet HEAD 2>/dev/null || commit="$commit (with local changes)"
-    cat >"$dir/run/summary.txt" <<EOF
-stack:     $stack
-command:   $(cat "$dir/run/command.txt")
-exit code: $code
-started:   $4 UTC
-finished:  $(date -u +%Y%m%d-%H%M%S) UTC
-commit:    $commit
-EOF
-    # Each part is optional: what cannot be reached is noted in run/collect.log and skipped.
-    part() { # name command...
-        echo "== $1" >>"$dir/run/collect.log"
-        ("${@:2}") >>"$dir/run/collect.log" 2>&1 || echo "$1: not collected" >>"$dir/run/collect.log"
-    }
-    config_part() { mkdir -p "$dir/config"; atmos describe stacks -s "$stack" >"$dir/config/stack.yaml"; }
-    # Kubemarine: the inventory, the finalized inventory and the logs only (an allowlist: the dump also holds
-    # certificates and node files); anything named like a key or certificate is left out.
-    installer_part() {
-        [[ -d $installer ]] || { echo "no $installer"; return 1; }
-        mkdir -p "$dir/kubemarine"
-        (cd "$installer" && find . -maxdepth 2 -type f \( -name cluster.yaml -o -name cluster_finalized.yaml -o -name '*.log' \) \
-            ! -iname '*key*' ! -name '*.pem' ! -name '*.crt' ! -name '*.conf' -print0 |
-            tar --null -T - -cf -) | tar -C "$dir/kubemarine" -xf -
-    }
-    # Cluster state, events and container logs, one folder per namespace; needs the API (tunnel for VM stacks).
-    kubernetes_part() {
-        [[ -f $kubeconfig ]] || { echo "no $kubeconfig"; return 1; }
-        # `part` runs in an `||` context, where errexit is off: stop explicitly when the API is down.
-        kubectl --kubeconfig "$kubeconfig" --request-timeout=10s get --raw=/readyz >/dev/null || return 1
-        mkdir -p "$dir/kubernetes"
-        kubectl --kubeconfig "$kubeconfig" get nodes,pods -A -o wide >"$dir/kubernetes/overview.txt" 2>&1 || true
-        kubectl --kubeconfig "$kubeconfig" --request-timeout=60s cluster-info dump --all-namespaces --output-directory="$dir/kubernetes/dump" >/dev/null
-    }
-    # VM stacks while the jump host exists (after a failure it usually does): Nexus and node service logs.
-    vms_part() {
-        vm_context "$stack"; ssh_setup "$stack"
-        if [[ -n $NEXUS ]]; then
-            mkdir -p "$dir/nexus"
-            through_jump "$NEXUS" 'sudo systemctl status nexus --no-pager; sudo tail -n 5000 /opt/sonatype-work/nexus3/log/nexus.log' \
-                >"$dir/nexus/nexus.log" 2>&1 </dev/null || true
-        fi
-        local name address
-        jq -r '.[] | .name + " " + .internal_address' <<<"${NODES:-[]}" | while read -r name address; do
-            mkdir -p "$dir/nodes"
-            through_jump "$address" 'sudo journalctl -u containerd -u kubelet --no-pager -n 3000' \
-                >"$dir/nodes/$name.log" 2>&1 </dev/null || true
-        done
-    }
-    part config config_part
-    part kubemarine installer_part
-    part kubernetes kubernetes_part
-    part vms vms_part
+# VM stacks while the jump host exists (after a failure it usually does): Nexus and node service logs into DIR.
+cmd_collect_vms() { # stack dir
+    local stack=$1 dir=$2 name address; check_stack "$stack"
+    vm_context "$stack"; ssh_setup "$stack"
+    if [[ -n $NEXUS ]]; then
+        mkdir -p "$dir/nexus"
+        through_jump "$NEXUS" 'sudo systemctl status nexus --no-pager; sudo tail -n 5000 /opt/sonatype-work/nexus3/log/nexus.log' \
+            >"$dir/nexus/nexus.log" 2>&1 </dev/null || true
+    fi
+    jq -r '.[] | .name + " " + .internal_address' <<<"${NODES:-[]}" | while read -r name address; do
+        mkdir -p "$dir/nodes"
+        through_jump "$address" 'sudo journalctl -u containerd -u kubelet --no-pager -n 3000' \
+            >"$dir/nodes/$name.log" 2>&1 </dev/null || true
+    done
 }
-
-# LOGS_UPLOAD_URL picks the storage by its form (put it in secrets/STACK.yaml or a CI variable):
-# The tools image has the AWS CLI and curl, not gcloud or az: these three forms are all it can upload.
-#   s3://bucket/prefix                                       AWS S3 (or S3-compatible with AWS_ENDPOINT_URL_S3)
-#   https://ACCOUNT.blob.core.windows.net/CONTAINER/prefix?SAS  Azure Blob Storage, container SAS with write rights
-#   gs://bucket/prefix                                       Google Cloud Storage through its S3-compatible API,
-#                                                            HMAC key in LOGS_GCS_HMAC_ACCESS_ID / LOGS_GCS_HMAC_SECRET
-upload_logs() {
-    local file=$1 url=${LOGS_UPLOAD_URL:-} name; name=$(basename "$1")
-    [[ -n $url ]] || return 0
-    url=${url%/}
-    case $url in
-        s3://*) aws s3 cp --no-progress "$file" "$url/$name" >/dev/null ;;
-        gs://*)
-            [[ -n ${LOGS_GCS_HMAC_ACCESS_ID:-} && -n ${LOGS_GCS_HMAC_SECRET:-} ]] ||
-                { echo 'gs:// needs LOGS_GCS_HMAC_ACCESS_ID and LOGS_GCS_HMAC_SECRET' >&2; return 1; }
-            # GCS rejects the checksum trailers that recent AWS CLI versions send by default.
-            env -u AWS_SESSION_TOKEN -u AWS_PROFILE \
-                AWS_ACCESS_KEY_ID="$LOGS_GCS_HMAC_ACCESS_ID" AWS_SECRET_ACCESS_KEY="$LOGS_GCS_HMAC_SECRET" \
-                AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required \
-                aws s3 cp --no-progress --endpoint-url https://storage.googleapis.com --region auto \
-                "$file" "s3://${url#gs://}/$name" >/dev/null ;;
-        https://*.blob.core.windows.net/*\?*)
-            curl -fsS -X PUT -H 'x-ms-blob-type: BlockBlob' -T "$file" "${url%%\?*}/$name?${url#*\?}" >/dev/null ;;
-        *) echo 'Unsupported LOGS_UPLOAD_URL: s3://..., gs://..., or an Azure Blob container URL with SAS' >&2; return 1 ;;
-    esac || return
-    echo "Logs uploaded: ${url%%\?*}/$name"
-}
-
 
 case ${1:-} in
     prepare) cmd_prepare "${2:-}" ;;
@@ -431,7 +339,8 @@ case ${1:-} in
     nexus-load) cmd_nexus_load "${2:-}" ;;
     prepare-vms) cmd_prepare_vms "${2:-}" ;;
     ssh) shift; cmd_ssh "$@" ;;
-    run) shift; cmd_run "$@" ;;
+    console) shift; cmd_console "$@" ;;
+    collect-vms) cmd_collect_vms "${2:-}" "${3:-}" ;;
     *) cat >&2 <<'EOF'
 Usage: local/lab.sh <command>
 The Bash part of the operator tasks; run them through local/Taskfile.yml (`task -d local --list`):
@@ -444,9 +353,9 @@ VM installation (docs/vm-installation.md); SSH commands need the stack secrets (
   nexus-load STACK       create the Nexus repositories and upload the bundle (through the tunnel)
   prepare-vms STACK      after kubemarine: kubeconfig from the control plane, API through the tunnel
   ssh STACK ADDRESS [CMD] shell or command on a private VM through the jump host
-Run logs (task -d local logs:run):
-  run STACK CMD...       run CMD, then collect logs into .local-runtime/logs/STACK-<time>-<pid>-<ok|failed>.tar.gz;
-                         LOGS_UPLOAD_URL uploads the archive (s3://, gs://, Azure SAS URL)
+Run logs (parts of task -d local logs:run, which collects and uploads the archive):
+  console LOG CMD...     run CMD with its output on the console and in LOG; Ctrl-C does not stop the caller
+  collect-vms STACK DIR  Nexus and node service logs of a VM stack into DIR, through the jump host
 EOF
        exit 2 ;;
 esac
