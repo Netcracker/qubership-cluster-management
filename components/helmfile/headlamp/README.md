@@ -17,7 +17,7 @@ Defaults of `components.helmfile.headlamp.vars` in `stacks/catalog/helmfile/head
 | `chart_version` | `0.46.0` |
 | `values` | map: `fullnameOverride`, `image`, `service`, `serviceAccount`, `clusterRoleBinding`, `extraManifests` |
 
-Optional, without a catalog default (set by the stack or by `helmfile.vars`): `helm_timeout`, `nexus_charts`.
+Optional, without a catalog default (set by the stack or by `helmfile.vars`): `helm_timeout`, `nexus_charts`, `route`.
 
 ## Component dependencies
 

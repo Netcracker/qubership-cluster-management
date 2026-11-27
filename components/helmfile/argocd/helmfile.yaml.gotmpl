@@ -17,3 +17,11 @@ releases:
     inherit: [{template: warm-chart}]
     values:
       - values.yaml.gotmpl
+  # With a `route` var (stacks/catalog/helmfile/envoy-gateway.yaml sets it): an HTTPRoute from the entry Gateway.
+  {{- if .Values | get "route" false }}
+  - name: argocd-route
+    namespace: argocd
+    chart: ../envoy-gateway/charts/route
+    needs: [argocd/argocd]
+    values: [../envoy-gateway/route-values.yaml.gotmpl]
+  {{- end }}

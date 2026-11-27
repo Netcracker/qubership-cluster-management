@@ -21,3 +21,11 @@ releases:
     chart: ./charts/minio-bucket
     needs: [storage/minio]
     values: [values-bucket.yaml.gotmpl]
+  # With a `route` var (stacks/catalog/helmfile/envoy-gateway.yaml sets it): an HTTPRoute from the entry Gateway.
+  {{- if .Values | get "route" false }}
+  - name: minio-route
+    namespace: storage
+    chart: ../envoy-gateway/charts/route
+    needs: [storage/minio]
+    values: [../envoy-gateway/route-values.yaml.gotmpl]
+  {{- end }}

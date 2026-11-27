@@ -16,7 +16,7 @@ Defaults of `components.helmfile.argocd.vars` in `stacks/catalog/helmfile/argocd
 | `chart_version` | `10.10.3` |
 | `values` | map: `configs`, `server` |
 
-Optional, without a catalog default (set by the stack or by `helmfile.vars`): `helm_timeout`, `nexus_charts`.
+Optional, without a catalog default (set by the stack or by `helmfile.vars`): `helm_timeout`, `nexus_charts`, `route`.
 
 ## Component dependencies
 
