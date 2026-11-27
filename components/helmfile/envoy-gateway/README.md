@@ -2,7 +2,7 @@
 
 Installs the entry into the cluster: the Gateway API CRDs (standard channel), the Envoy Gateway controller from the
 `gateway-helm` chart into the `envoy-gateway-system` namespace, and the Gateway `entry` in the `ingress` namespace.
-The consoles attach their HTTPRoutes to that Gateway.
+The consoles attach their HTTPRoutes to that Gateway, and the cloud load balancer of a stack forwards to its Service.
 
 ## Notes
 
