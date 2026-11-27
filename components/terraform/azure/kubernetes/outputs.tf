@@ -16,3 +16,7 @@ output "cluster_endpoint" {
   value     = try(azurerm_kubernetes_cluster.main.kube_config[0].host, "https://${azurerm_kubernetes_cluster.main.fqdn}")
   sensitive = true
 }
+output "kubelet_identity_object_id" {
+  description = "Object ID of the kubelet identity of the cluster, for example the principal of an AcrPull role assignment; null when the provider does not report it"
+  value       = try(azurerm_kubernetes_cluster.main.kubelet_identity[0].object_id, null)
+}
