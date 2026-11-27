@@ -1,0 +1,4 @@
+# The CRDs come from the crds-* releases, so a chart upgrade cannot drop or replace them.
+crds:
+  enabled: false
+{{ .Values.values | toYaml }}

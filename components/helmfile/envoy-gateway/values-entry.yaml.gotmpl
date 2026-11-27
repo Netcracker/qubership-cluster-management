@@ -1,0 +1,2 @@
+class: {{ .Values | get "class" "envoy" | quote }}
+{{ .Values.entry | toYaml }}
