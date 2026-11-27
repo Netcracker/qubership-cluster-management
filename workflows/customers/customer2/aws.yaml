@@ -47,6 +47,8 @@ workflows:
         command: helmfile destroy argocd
       - name: istio
         command: helmfile destroy istio
+      - name: envoy-gateway
+        command: helmfile destroy envoy-gateway
   destroy-infra:
     description: Remove the network of a stack without a cluster (task lab:destroy runs it when the state holds none)
     stack: customer2-aws-staging

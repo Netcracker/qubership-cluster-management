@@ -147,11 +147,13 @@ customers/customer1/aws/staging.yaml
 | Final `staging.yaml` | stage, environment, CIDRs, workspaces, kubeconfig, and application overrides |
 
 Maps merge by key; lists are replaced as a whole. The final stack overrides imported values.
-Customer2 imports network, kubernetes, and five Helmfile components, without Nexus or ALB.
+Customer2 imports network, kubernetes, and six Helmfile components (envoy-gateway with the istio option of the entry,
+and the five applications), without Nexus or ALB.
 It has separate CIDRs, workspaces, and kubeconfig. Its deployment is sequential; its applies have no `-auto-approve`,
 so `task lab:deploy` approves them and a direct `atmos workflow` run asks. Its `destroy-staging` removes the Helm
-releases in the reverse order, then Kubernetes and the network; its destroy steps pass `-auto-approve`, so a direct run
-does not ask.
+releases in the reverse order (applications, istio, envoy-gateway; the kiali release deletes its Kiali instance on
+uninstall), then Kubernetes and the network; its destroy steps pass `-auto-approve`, so a direct run does not ask.
+`destroy-infra` removes the network of a stack without a cluster.
 
 ### Inheritance versus execution dependencies
 

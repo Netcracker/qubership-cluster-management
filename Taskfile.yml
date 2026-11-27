@@ -781,14 +781,48 @@ tasks:
       - '{{.X}} task -d local logs:run STACK={{.STACK}} -- atmos workflow {{.DEPLOY}} -f {{.WORKFLOWS}}'
 
   lab:check:
-    desc: 'Show the pods and Helm releases of STACK (default {{.STACK}})'
+    desc: 'Show the pods and Helm releases of STACK (default {{.STACK}}); with an entry Gateway, request Argo CD through it'
     deps: [lab:required, tools:up]
     cmds:
       - '{{.X}} kubectl --kubeconfig {{.KUBECONFIG_FILE}} get pods -A'
       - '{{.X}} helm --kubeconfig {{.KUBECONFIG_FILE}} list -A'
+      - task: lab:check:entry
+
+  lab:check:entry:
+    desc: 'HTTP request to Argo CD through the entry Gateway of STACK: inside the cluster, and through the ALB on AWS'
+    deps: [lab:required, tools:up]
+    vars:
+      K: '{{.X}} kubectl --kubeconfig {{.KUBECONFIG_FILE}}'
+      HOST: argocd.localhost
+      HAS_ENTRY:
+        sh: '{{.X}} kubectl --kubeconfig {{.KUBECONFIG_FILE}} get gateway -n ingress entry -o name >/dev/null 2>&1 && echo true || echo false'
+      # The Service of the entry: entry (Envoy Gateway) or entry-istio (istio gateway).
+      SERVICE:
+        sh: >-
+          {{.X}} kubectl --kubeconfig {{.KUBECONFIG_FILE}} get service -n ingress entry entry-istio
+          --ignore-not-found -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true
+      HAS_ALB:
+        sh: '{{.X}} atmos describe component load-balancer -s {{.STACK}} >/dev/null 2>&1 && test "{{.CLOUD}}" = aws && echo true || echo false'
+    cmds:
+      - cmd: 'echo "lab:check:entry: {{.STACK}} has no entry Gateway"'
+        if: test "{{.HAS_ENTRY}}" = false
+      - cmd: '{{.K}} wait -n ingress gateway/entry --for=condition=Programmed --timeout=300s'
+        if: test "{{.HAS_ENTRY}}" = true
+      # busybox wget fails on any status other than 2xx; the image is in the bundle and in the lab image cache.
+      - cmd: >-
+          {{.K}} run entry-probe -n ingress --rm --attach --restart=Never --quiet
+          --image=docker.io/library/busybox:1.28 --command --
+          wget -q -O /dev/null -T 20 --header 'Host: {{.HOST}}' http://{{.SERVICE}}.ingress.svc/
+          && echo "lab:check:entry: {{.HOST}} answers through ingress/{{.SERVICE}}"
+        if: test "{{.HAS_ENTRY}}" = true
+      - cmd: >-
+          code=$(curl -sS -o /dev/null -w '%{http_code}' --retry 5 --retry-delay 10 --retry-all-errors
+          -H 'Host: {{.HOST}}' "http://127.0.0.1:$(sed -n 's/^QCM_LAB_ALB_PORT=//p' {{.LAB_ENV}})/")
+          && echo "lab:check:entry: {{.HOST}} through the ALB: HTTP $code" && test "$code" = 200
+        if: test "{{.HAS_ENTRY}}" = true -a "{{.HAS_ALB}}" = true
 
   lab:destroy:
-    desc: 'Run the DESTROY workflow (default {{.DESTROY}}) of CUSTOMER/CLOUD/STAGE'
+    desc: 'Run the DESTROY workflow (default {{.DESTROY}}) of CUSTOMER/CLOUD/STAGE; every lab stack has one, a stack without it is refused'
     deps: [lab:required]
     env:
       ATMOS_COMPONENTS_TERRAFORM_APPLY_AUTO_APPROVE: 'true'
