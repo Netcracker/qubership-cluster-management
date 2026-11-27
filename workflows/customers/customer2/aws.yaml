@@ -9,6 +9,9 @@ workflows:
     - type: shell
       command: task -d local prepare STACK=customer2-aws-staging
       name: access
+    # The entry Gateway first: istiod finds the Gateway API CRDs at start and runs the istio gateway of the entry.
+    - command: helmfile apply envoy-gateway
+      name: envoy-gateway
     - command: helmfile apply istio
       name: istio
     - command: helmfile apply argocd

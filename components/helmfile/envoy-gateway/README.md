@@ -33,8 +33,12 @@ Service.
   release as it was; `helmfile sync` of the component once afterwards drops the CRD from the old release, and keep
   leaves it in the cluster. helmfile's `takeOwnership` is not set on these releases: it would also take CRDs that
   another installer manages, such as Gateway API CRDs that a managed cluster installs itself.
+- `stacks/catalog/helmfile/entry-istio.yaml` makes istiod the entry instead: the CRDs and the Gateway stay, the
+  controller is not installed, and the Service is `entry-istio`.
 - The catalog also sets the `route` var of `argocd`, `kiali`, `minio`, `headlamp` and `traefik`: each of them installs
   an `<app>-route` release from `charts/route` when this catalog is imported.
+- Install it before istio and the applications, and remove it after them: the routes need the CRDs, and istiod finds
+  them at start.
 
 <!-- BEGIN_CATALOG_DOCS -->
 ## Parameters
