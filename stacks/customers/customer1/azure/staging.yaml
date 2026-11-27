@@ -8,6 +8,7 @@ import:
   - catalog/helmfile/kiali
   - catalog/helmfile/minio
   - catalog/helmfile/headlamp
+  - catalog/helmfile/envoy-gateway
 vars:
   stage: staging
   # Environment names carry the suffix of the lab environment (-sN, none in slot 0): Floci names Docker containers
@@ -52,7 +53,8 @@ components:
         terraform_workspace: customer1-azure-staging
       vars:
         frontend_port: 80
-        backend_port: 30081
+        # Node port of the entry Gateway (stacks/catalog/helmfile/envoy-gateway.yaml).
+        backend_port: 30086
         # Current Floci k3s Docker address; recheck after cluster recreation.
         backend_addresses:
           kubernetes: 172.19.0.3
@@ -66,3 +68,10 @@ components:
             resources:
               requests:
                 memory: 256Mi
+    envoy-gateway:
+      vars:
+        entry:
+          # The load balancer above forwards to the node port of the entry.
+          service:
+            type: NodePort
+          replicas: 1

@@ -119,5 +119,3 @@ components:
         values:
           server:
             replicas: 2
-            service:
-              type: NodePort

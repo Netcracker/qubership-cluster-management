@@ -47,9 +47,14 @@ variable "certificate_arn" {
   }
 }
 
-variable "headlamp_node_port" {
-  description = "Node port of the Headlamp service on the cluster nodes"
-  type        = number
+variable "entry_service" {
+  description = "Service of the entry Gateway that the ALB forwards to, and the path of its health check"
+  type = object({
+    name              = optional(string, "entry")
+    namespace         = optional(string, "ingress")
+    health_check_path = optional(string, "/healthz")
+  })
+  default = {}
 }
 variable "region" {
   description = "AWS region of the resources"

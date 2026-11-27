@@ -12,6 +12,9 @@ workflows:
         command: task -d local prepare-azure STACK=customer1-azure-staging
       - name: istio
         command: helmfile apply istio
+      # The entry Gateway before the applications: their routes need the Gateway API CRDs.
+      - name: envoy-gateway
+        command: helmfile apply envoy-gateway
       - name: argocd
         command: helmfile apply argocd
       - name: kiali
@@ -46,6 +49,8 @@ workflows:
         command: helmfile destroy kiali
       - name: argocd
         command: helmfile destroy argocd
+      - name: envoy-gateway
+        command: helmfile destroy envoy-gateway
       - name: istio
         command: helmfile destroy istio
   destroy-infra:
