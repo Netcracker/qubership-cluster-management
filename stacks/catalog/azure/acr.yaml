@@ -1,0 +1,13 @@
+# Azure Container Registry of the stack (components/terraform/azure/acr), pulled by the AKS kubelet identity.
+# Optional: Nexus and the offline bundle do not use it.
+components:
+  terraform:
+    acr:
+      metadata:
+        component: azure/acr
+      vars:
+        resource_group_name: !terraform.state network resource_group_name
+        kubelet_identity_object_id: !terraform.state kubernetes kubelet_identity_object_id
+        sku: Standard
+        public_network_access_enabled: true
+        role_assignments: []
