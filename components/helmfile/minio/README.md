@@ -17,7 +17,7 @@ Defaults of `components.helmfile.minio.vars` in `stacks/catalog/helmfile/minio.y
 | `values` | map: `mode`, `image`, `mcImage`, `replicas`, `fullnameOverride`, `persistence`, `resources`, `consoleService`, `users` |
 | `bucket_values` | map: `bucket` |
 
-Optional, without a catalog default (set by the stack or by `helmfile.vars`): `helm_timeout`, `nexus_charts`.
+Optional, without a catalog default (set by the stack or by `helmfile.vars`): `helm_timeout`, `nexus_charts`, `route`.
 
 ## Component dependencies
 

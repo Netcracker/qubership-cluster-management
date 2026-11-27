@@ -50,3 +50,17 @@ components:
           routeNamespaces: [argocd, istio-system, storage, headlamp, traefik]
           tlsSecret: ""
           healthCheckPath: /healthz
+    # Routes of the consoles through the entry (the `<app>-route` release of each component); the hosts are those
+    # of the lab, a stack sets its own.
+    argocd:
+      vars:
+        route: {hostnames: [argocd.localhost], service: argocd-server, port: 80}
+    kiali:
+      vars:
+        route: {hostnames: [kiali.localhost], service: kiali, port: 20001}
+    minio:
+      vars:
+        route: {hostnames: [minio.localhost], service: minio-console, port: 9001}
+    headlamp:
+      vars:
+        route: {hostnames: [headlamp.localhost], service: headlamp, port: 80}

@@ -31,3 +31,11 @@ releases:
     disableValidationOnInstall: true
     values:
       - values.yaml.gotmpl
+  # With a `route` var (stacks/catalog/helmfile/envoy-gateway.yaml sets it): an HTTPRoute from the entry Gateway.
+  {{- if .Values | get "route" false }}
+  - name: kiali-route
+    namespace: istio-system
+    chart: ../envoy-gateway/charts/route
+    needs: [kiali-operator/kiali-operator]
+    values: [../envoy-gateway/route-values.yaml.gotmpl]
+  {{- end }}
