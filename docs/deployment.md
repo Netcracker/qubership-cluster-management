@@ -64,6 +64,41 @@ deletion_protection=true is enabled by default. Network provisioning enables Com
 and does not disable them during resource deletion.
 workflows/gcp.yaml contains an infrastructure workflow; its real deployment has not been verified.
 
+## Backup
+
+VMs that hold state (Nexus and the Kubemarine node groups, not the jump host) are backed up by the cloud's backup service. The product
+catalogs turn it on; a stack opts out per component or group.
+
+- **AWS** (`aws/backup`, `stacks/catalog/aws/backup.yaml`): one vault per stack, encrypted with its own KMS key, and
+  the plan `daily` (03:00 UTC, kept 35 days). A VM joins a plan through the tag `backup-plan`, which `aws/nexus` and
+  `aws/vms` set from their `backup_plan` var. The var is null in the modules; `catalog/aws/nexus` and the VM groups of
+  `catalog/kubemarine/aws-vms` (except the jump host) set `daily`. Set `backup_plan: null` to opt out. A stack that does not apply
+  `aws/backup` only carries the tag.
+- **Azure** (`azure/backup`, `stacks/catalog/azure/backup.yaml`): one Recovery Services vault and the VM policy
+  `daily` (03:00 UTC, 30 daily points). `catalog/kubemarine/azure-vms` gives every VM group the `policies` of that
+  state as `backup_policies`, so the stack imports `catalog/azure/backup`, and sets `backup_policy: daily` (the jump
+  host: null). Set `backup_policy: null` on a group or in the stack to opt out.
+- **Order.** The Kubemarine workflows apply `backup` after the network and destroy it after the VM groups.
+- **Deleting a vault.** An AWS vault with recovery points is deleted only with `force_destroy: true`, which deletes
+  them too; real stacks keep it false and remove the recovery points on purpose. An optional `vault_lock` is a
+  governance-mode lock that can be removed again; a compliance lock is not offered, because it would keep the vault
+  forever. On Azure, soft delete is on and cannot be turned off from the stack: destroying the VM groups leaves their
+  backup items soft-deleted for 14 days, and the vault cannot be destroyed until they are gone. Wait, or purge them
+  (the procedure is in `components/terraform/azure/backup/README.md`); until then a destroy and recreate of the stack
+  under the same names is blocked.
+- **Restore.** AWS: start a restore job of the recovery point in the vault (console or `aws backup
+  start-restore-job`) with the role of the `role_arn` output. Azure: restore the VM or its disks from the protected
+  item in the vault. A restored Nexus VM keeps its data; recreate the VM resource of the stack from it with
+  `tofu import` or replace the old instance with the restored one.
+
+## Registries and artifact repositories
+
+`aws/ecr`, `azure/acr` and `aws/codeartifact` are optional: their catalogs (`stacks/catalog/aws/ecr.yaml`,
+`stacks/catalog/azure/acr.yaml`, `stacks/catalog/aws/codeartifact.yaml`) define no repository, and Nexus with the
+offline bundle stays the source of the stack's images and packages. A stack that uses a cloud registry imports the
+catalog and lists its repositories. ECR keeps tags immutable and scans on push; ACR gives the AKS kubelet identity
+AcrPull; CodeArtifact mirrors public sources through repositories with an external connection.
+
 ## Load balancers
 
 Import load-balancer catalogs explicitly once backends are known.
