@@ -13,6 +13,10 @@ workflows:
         type: shell
         command: task -d local prepare STACK=customer1-aws-staging
 
+      # The entry Gateway first: traefik publishes its address and serves behind it.
+      - name: envoy-gateway
+        command: helmfile apply envoy-gateway
+
       - name: traefik
         command: helmfile apply traefik
 
@@ -34,6 +38,9 @@ workflows:
 
       - name: traefik
         command: helmfile destroy traefik
+
+      - name: envoy-gateway
+        command: helmfile destroy envoy-gateway
 
       - name: kubernetes
         command: terraform destroy kubernetes -input=false -auto-approve

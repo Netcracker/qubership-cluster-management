@@ -4,28 +4,14 @@ components:
       vars:
         chart_version: 42.3.0
         values:
+          # Inside the cluster only: traffic for the hosts of its route (stacks/catalog/helmfile/envoy-gateway.yaml)
+          # comes through the entry Gateway.
           service:
-            spec:
-              type: NodePort
-
-
-          ports:
-            web:
-              nodePort: 30084
-            websecure:
-              nodePort: 30085
-
+            type: ClusterIP
           providers:
             kubernetesIngress:
               enabled: true
+              # The Ingress status shows the address of the entry Service, the real way in.
               publishedService:
-                enabled: false
-
-          env:
-            - name: NODE_IP
-              valueFrom:
-                fieldRef:
-                  fieldPath: status.hostIP
-
-          additionalArguments:
-            - "--providers.kubernetesingress.ingressendpoint.ip=$(NODE_IP)"
+                enabled: true
+                pathOverride: ingress/entry
