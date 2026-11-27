@@ -49,6 +49,8 @@ atmos.yaml
 components/
   terraform/
     aws/{network,kubernetes,load-balancer,nexus,vms}/
+    aws/kubernetes/modules/{eks-node-group,eks-userdata,eks-addons,eks-irsa}/   # child modules of aws/kubernetes
+    aws/network/modules/vpc-endpoints/    # child module of aws/network
     azure/{network,kubernetes,load-balancer,vms}/
     gcp/{network,kubernetes,load-balancer,vms}/
     kubemarine/                           # Kubernetes inventory and installer
