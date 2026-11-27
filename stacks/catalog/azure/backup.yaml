@@ -1,0 +1,16 @@
+# Azure VM backup of the stack (components/terraform/azure/backup): one Recovery Services vault and the VM policies
+# below. A VM group joins a policy through its backup_policy var; catalog/kubemarine/azure-vms sets daily.
+components:
+  terraform:
+    backup:
+      metadata:
+        component: azure/backup
+      vars:
+        resource_group_name: !terraform.state network resource_group_name
+        storage_mode_type: GeoRedundant
+        policies:
+          daily:
+            # 03:00 UTC every day, kept 30 days.
+            frequency: Daily
+            time: "03:00"
+            retention_daily_count: 30

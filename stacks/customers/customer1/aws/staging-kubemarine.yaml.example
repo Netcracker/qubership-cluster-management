@@ -1,6 +1,7 @@
 import:
   - customers/customer1/aws/_defaults
   - catalog/aws/network
+  - catalog/aws/backup
   - catalog/kubemarine/aws-vms
   - catalog/kubemarine/install
   - catalog/kubemarine/offline

@@ -10,6 +10,10 @@ components:
       vars:
         resource_group_name: !terraform.state network resource_group_name
         subnet_ids: !terraform.state network subnet_ids
+        # The policies of azure/backup (import catalog/azure/backup) and the one that backs up the group; a group or a
+        # stack sets backup_policy: null to opt out (a null does not override the state function above).
+        backup_policies: !terraform.state backup .policies
+        backup_policy: daily
     jump-host:
       metadata:
         component: azure/vms
@@ -20,6 +24,8 @@ components:
         ports: [22]
         vms:
           jump: { instance_type: Standard_B2s, subnet: public, volume_size: 30 }
+        # The jump host holds no state: no backup.
+        backup_policy: null
     nexus:
       metadata:
         component: azure/vms
