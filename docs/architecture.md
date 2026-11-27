@@ -48,10 +48,10 @@ Changing an implementation affects every stack using that implementation.
 atmos.yaml
 components/
   terraform/
-    aws/{network,kubernetes,load-balancer,nexus,vms}/
+    aws/{network,kubernetes,load-balancer,nexus,vms,backup,ecr,codeartifact}/
     aws/kubernetes/modules/{eks-node-group,eks-userdata,eks-addons,eks-irsa}/   # child modules of aws/kubernetes
     aws/network/modules/vpc-endpoints/    # child module of aws/network
-    azure/{network,kubernetes,load-balancer,vms}/
+    azure/{network,kubernetes,load-balancer,vms,backup,acr}/
     gcp/{network,kubernetes,load-balancer,vms}/
     kubemarine/                           # Kubernetes inventory and installer
     kubernetes/{nginx,ingress-wait,job-wait,manifest-wait}/   # readiness examples of customer1 AWS
@@ -124,7 +124,7 @@ Customer1 AWS imports the following configuration:
 customers/customer1/aws/staging.yaml
 ├─ customers/customer1/aws/_defaults.yaml
 │  └─ customers/customer1/_defaults.yaml
-├─ catalog/aws/{network,private-network,kubernetes,load-balancer,nexus}.yaml
+├─ catalog/aws/{network,private-network,kubernetes,load-balancer,nexus,backup,ecr}.yaml
 ├─ catalog/helmfile/{istio,argocd,kiali,minio,headlamp}.yaml
 └─ catalog/{kubernetes/{nginx,ingress-wait,job-wait,manifest-wait},helmfile/traefik}.yaml   # readiness examples
 ```
@@ -205,10 +205,15 @@ Dependencies are passed as input identifiers rather than by including another co
 |---|---|
 | AWS network | VPC, subnets, gateway, routes, VPC endpoints of the private-network profile (`vpc_endpoints`); exports vpc_id, subnet_ids and vpc_endpoint_ids |
 | AWS kubernetes | EKS with KMS, access entries, managed add-ons, OIDC/IRSA and managed node groups (`node_groups`, defaults from the catalog); consumes network subnet_ids |
-| AWS nexus | VM and access rules; consumes the VPC and one subnet |
+| AWS nexus | VM and access rules; consumes the VPC and one subnet; tagged for a backup plan by `backup_plan` |
+| AWS backup | AWS Backup vault with its KMS key, plans, tag selections and service role; VMs join a plan by the `backup-plan` tag |
+| AWS ecr | Optional ECR repositories with lifecycle and pull policies; registry scanning and replication |
+| AWS codeartifact | Optional CodeArtifact domain with its KMS key, repositories with upstreams and public connections |
 | AWS load-balancer | ALB, target groups, rules, attachments; reads network, EC2 node, and existing Kubernetes Services |
 | Azure network | Resource group, VNet, subnets |
-| Azure kubernetes | AKS, identity, and subnet permissions |
+| Azure kubernetes | AKS, identity, and subnet permissions; exports the kubelet identity |
+| Azure backup | Recovery Services vault and VM backup policies; VM groups join a policy by their `backup_policy` var |
+| Azure acr | Optional container registry, AcrPull for the AKS kubelet identity |
 | Azure load-balancer | Standard TCP LB with explicitly configured backend addresses |
 | GCP network | VPC, subnet, secondary ranges |
 | GCP kubernetes | GKE, service account, node pool; consumes network configuration |
@@ -368,7 +373,7 @@ Helmfile rendering needs Helm, Helmfile, helm-diff, and chart availability as de
 Customer1 deployment and deletion are defined in [staging-terraform.yaml](../workflows/customers/customer1/staging-terraform.yaml).
 
 ```text
-network → plan/apply Kubernetes → task -d local prepare
+network → backup → ECR → plan/apply Kubernetes → task -d local prepare
                                    ↓
                                 parallel
                                 ├─ Nexus: one apply → VM → endpoint → HTTP 200
@@ -388,7 +393,8 @@ with unchanged dependencies, OpenTofu can read data sources during planning. The
 Parallel branches run in separate processes through `type: atmos`.
 `wait_all` lets both branches finish and fails the workflow if either fails; resources are not rolled back.
 
-`destroy-staging` deletes Nexus and the platform concurrently, then the network. Its internal `destroy-platform`
+`destroy-staging` deletes Nexus and the platform concurrently, then ECR, the backup vault and the network (the
+vault goes after the Nexus VM, which joined its plan). Its internal `destroy-platform`
 branch removes ALB, then the Helm releases in the cluster (`destroy-services`), then Kubernetes: the load balancer
 component reads the cluster's Services, so it goes first. A `preuninstall` hook of the kiali release deletes the Kiali CR
 while its operator still runs; it does nothing when the Kiali CRD is absent (a deploy that stopped before kiali), so a
@@ -396,7 +402,7 @@ partial deploy can still be destroyed. The Azure `destroy-staging` runs the same
 is disabled on destroy.
 If either branch fails, network deletion does not start.
 `task lab:destroy` runs `destroy-staging` when the OpenTofu state of the `kubernetes` component holds a cluster
-(writing the kubeconfig again first if it is missing). Without a cluster it runs `destroy-infra` (Nexus and the network;
+(writing the kubeconfig again first if it is missing). Without a cluster it runs `destroy-infra` (Nexus, ECR, the backup vault and the network;
 the network alone on Azure), or nothing when the network has no resources either, because the services workflow has no
 kubeconfig to work with. Real AWS always runs `destroy-staging`.
 
