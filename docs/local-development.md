@@ -57,6 +57,13 @@ task lab:stop-all                             # stop every lab of the host (devb
 task lab:release                              # after lab:destroy: remove this lab, give its slot back
 ```
 
+A checkout runs one of `e2e`, `lab:deploy`, `lab:destroy` and `lab:release` at a time: a second one stops with the
+process number of the first. This matters when the client that started a run is gone (a closed SSH session) while the
+task still runs on the Docker host.
+The check sees the processes of its own machine only, told apart by host name (`uname -n`, which on macOS can change
+with the network): it does not know of a run started from another machine that shares the checkout. It watches the
+`task` process, not the commands that process started in containers: those can run on after it is gone.
+
 `STACK` defaults to `<CUSTOMER>-<CLOUD>-staging` and the workflow file to `customers/<CUSTOMER>/<CLOUD>`;
 customer1 AWS uses `customers/customer1/staging-terraform`.
 Overrides: `IMAGE=` (or `QCM_TOOLS_IMAGE` in the environment) picks another tools image;
