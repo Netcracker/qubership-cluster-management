@@ -7,12 +7,14 @@ selections: a resource joins a plan through the tag `backup-plan = <plan name>` 
 
 - `aws/nexus` and `aws/vms` set the tag from their `backup_plan` var. It is null in the module; the product catalogs
   (`stacks/catalog/aws/nexus.yaml`, `stacks/catalog/kubemarine/aws-vms.yaml`) set `daily` (not for the jump host,
-  which holds no state), so a real stack is backed up unless it sets `backup_plan: null`. The lab stacks turn it off.
+  which holds no state), so a real stack is backed up unless it sets `backup_plan: null`. The customer1 AWS lab stack
+  applies this component on its Floci emulator, with `force_destroy: true` and the shortest KMS deletion window, so
+  that destroy leaves nothing behind.
 - The catalog plan `daily` runs at 03:00 UTC and keeps recovery points 35 days.
 - `vault_lock` adds a governance-mode lock, which an IAM principal with the right permission can remove. A
   compliance lock is not offered: it cannot be removed, and the vault could never be deleted.
-- With recovery points in it the vault cannot be deleted. `force_destroy: true` deletes them with the vault (lab
-  stacks); real stacks keep it false and delete the recovery points on purpose first.
+- With recovery points in it the vault cannot be deleted. `force_destroy: true` deletes them with the vault (the
+  lab stack); real stacks keep it false and delete the recovery points on purpose first.
 - The KMS key rotates every year; a deleted key is kept for `kms_deletion_window_days` (30 by default).
 
 <!-- BEGIN_TF_DOCS -->

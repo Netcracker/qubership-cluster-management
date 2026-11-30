@@ -5,6 +5,11 @@ workflows:
     steps:
       - name: network
         command: terraform apply network -auto-approve
+      # The vault and plans before Nexus: the Nexus VM joins the plan daily through its backup-plan tag.
+      - name: backup
+        command: terraform apply backup -auto-approve
+      - name: ecr
+        command: terraform apply ecr -auto-approve
       - name: plan-kubernetes
         command: terraform plan kubernetes -input=false
       - name: kubernetes
@@ -52,7 +57,7 @@ workflows:
     - name: load-balancer
       command: terraform apply load-balancer --from-plan -input=false -auto-approve
   destroy-staging:
-    description: Destroy Nexus and platform concurrently, then remove the network
+    description: Destroy Nexus and platform concurrently, then ECR, the backup vault and the network
     stack: customer1-aws-staging
     steps:
       - name: services
@@ -70,6 +75,10 @@ workflows:
           - name: platform
             type: atmos
             command: workflow destroy-platform -f customers/customer1/staging-terraform
+      - name: ecr
+        command: terraform destroy ecr -auto-approve
+      - name: backup
+        command: terraform destroy backup -auto-approve
       - name: network
         command: terraform destroy network -auto-approve
   destroy-platform:
@@ -97,10 +106,14 @@ workflows:
       - name: istio
         command: helmfile destroy istio
   destroy-infra:
-    description: Remove Nexus and the network of a stack without a cluster (task lab:destroy runs it when the state holds none)
+    description: Remove Nexus, ECR, the backup vault and the network of a stack without a cluster (task lab:destroy runs it when the state holds none)
     stack: customer1-aws-staging
     steps:
       - name: nexus
         command: terraform destroy nexus -auto-approve -var=nexus_wait_for_ready=false
+      - name: ecr
+        command: terraform destroy ecr -auto-approve
+      - name: backup
+        command: terraform destroy backup -auto-approve
       - name: network
         command: terraform destroy network -auto-approve

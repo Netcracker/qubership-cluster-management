@@ -6,6 +6,8 @@ import:
   - catalog/aws/kubernetes
   - catalog/aws/load-balancer
   - catalog/aws/nexus
+  - catalog/aws/backup
+  - catalog/aws/ecr
   - catalog/helmfile/argocd
   - catalog/helmfile/istio
   - catalog/helmfile/kiali
@@ -36,8 +38,21 @@ components:
       vars:
         # Lab only: the archive cache of the Docker host (task lab:nexus-cache); empty elsewhere.
         nexus_archive_mirror: '{{ env "QCM_LAB_NEXUS_MIRROR" }}'
-        # The lab has no aws/backup component: no backup tag.
-        backup_plan: null
+    backup:
+      metadata:
+        terraform_workspace: customer1-aws-staging
+      vars:
+        # Destroy removes the vault with its recovery points, and the KMS key goes after the shortest window.
+        force_destroy: true
+        kms_deletion_window_days: 7
+    ecr:
+      metadata:
+        terraform_workspace: customer1-aws-staging
+      vars:
+        repositories:
+          apps:
+            # Destroy removes the repository even when images were pushed to it.
+            force_delete: true
     load-balancer:
       metadata:
         terraform_workspace: customer1-aws-staging
