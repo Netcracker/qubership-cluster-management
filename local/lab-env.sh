@@ -2,6 +2,8 @@
 # Local lab environments on one Docker host (a VM, WSL 2, a CI runner), called by Taskfile.yml on the host.
 # Each checkout (a worktree, a parallel session) leases its own numbered slot, so labs started from several checkouts
 # at once never share a Compose project, a host port, a Docker network or a customer environment name.
+# Bash, not Task: lease, admission and release are steps over the Docker state of the host that branch on what the
+# previous one found (owners, slots, the queue), shared by several tasks.
 #
 # The lease is the slot's Docker network: a network name exists once per Docker host, so `docker network create`
 # is the atomic step, and its labels qcm.lab.slot and qcm.lab.owner (the checkout path) say whose it is. The checkout
@@ -285,8 +287,9 @@ cmd_release() {
     for n in "$net" "$(project_of "$slot")-azure_default"; do
         docker network inspect "$n" >/dev/null 2>&1 || continue
         ids=$(docker ps -aq --filter "network=$n" --filter label=io.floci)
+        # -v: a k3s node has anonymous volumes (VOLUME of its image) that nothing could attribute to a slot later.
         # shellcheck disable=SC2086
-        [[ -z $ids ]] || docker rm -f $ids >/dev/null
+        [[ -z $ids ]] || docker rm -f -v $ids >/dev/null
     done
     docker network rm "$(project_of "$slot")-azure_default" >/dev/null 2>&1 || true
     # The tools container of this checkout (task tools:up starts it again): it would outlive a removed checkout.
@@ -298,7 +301,7 @@ cmd_release() {
     if ((slot > 0)); then
         ids=$(docker ps -aq --filter "label=floci_namespace=s$slot")
         # shellcheck disable=SC2086
-        [[ -z $ids ]] || docker rm -f $ids >/dev/null
+        [[ -z $ids ]] || docker rm -f -v $ids >/dev/null
         ids=$(docker network ls -q --filter "label=floci_namespace=s$slot")
         # shellcheck disable=SC2086
         [[ -z $ids ]] || docker network rm $ids >/dev/null
