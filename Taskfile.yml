@@ -249,10 +249,80 @@ tasks:
       - task: test:docs
 
   test:stacks:
-    desc: Validate the Atmos stacks
+    desc: 'Validate the Atmos stacks; every dependencies.components entry names a component of the same stack'
     deps: [tools:up]
+    vars:
+      # A component's own dependencies.components replaces a list set for a whole kind (`terraform.dependencies`,
+      # `helmfile.dependencies`) or for every component (`dependencies`) without a word, so component dependencies are
+      # declared per component only. Prints the files that set one at the top; `dependencies.tools` is another matter.
+      KIND_WIDE: >-
+        yq -r 'select(.dependencies.components != null or .terraform.dependencies.components != null
+        or .helmfile.dependencies.components != null) | filename'
+      # Prints one line per entry whose target the stack lacks; input: `atmos describe stacks --format json`.
+      MISSING: yq -p json -o yaml -r --from-file taskfiles/stack-dependencies.yq
+      # Positive control on the same input: "<stacks with kiali> <of them, kiali needing istio>". If Atmos stopped
+      # passing dependencies.components through, MISSING would print nothing and pass; this count would not.
+      KNOWN: >-
+        yq -p json -o yaml -r '[.[] | .components.helmfile.kiali | select(. != null)]
+        | (length | tostring) + " " + ([.[] | select([(.dependencies.components // [])[] | .component] | contains(["istio"]))]
+        | length | tostring)'
+      TEST: '{{.ROOT_DIR}}/.local-runtime/stack-deps-test'
     cmds:
       - '{{.X}} atmos validate stacks'
+      - defer: rm -rf '{{.TEST}}'
+      - rm -rf '{{.TEST}}' && mkdir -p '{{.TEST}}'
+      - >-
+        files=$({{.X}} sh -c "find stacks -name '*.yaml' -exec {{.KIND_WIDE}} {} +") || exit 1;
+        [ -z "$files" ] ||
+        { echo "test:stacks: declare dependencies per component, not for a whole kind:"; echo "$files"; exit 1; }
+      - >-
+        {{.X}} sh -c 'atmos describe stacks --format json --process-templates=false --process-functions=false
+        > "{{.TEST}}/describe.json"'
+      - >-
+        out=$({{.X}} sh -c "{{.MISSING}} '{{.TEST}}/describe.json'") || exit 1;
+        [ -z "$out" ] || { echo "$out"; echo "test:stacks: dependencies.components names a component that is not in the stack"; exit 1; }
+      - >-
+        known=$({{.X}} {{.KNOWN}} '{{.TEST}}/describe.json') || exit 1;
+        set -- $known; [ "$1" -gt 0 ] && [ "$1" = "$2" ] ||
+        { echo "test:stacks: kiali → istio found in $2 of the $1 stacks with kiali in atmos describe stacks"; exit 1; };
+        echo "test:stacks: kiali → istio in $2 of $1 stacks"
+      # The checks above must catch what they are for: hand-made stack files and `describe stacks` output.
+      # A missing target (same kind, other kind, abstract or disabled) is reported; a present one, an abstract or
+      # disabled dependent, an entry with `stack` and an entry without `component` are not.
+      - >-
+        printf 'helmfile:\n  dependencies:\n    components:\n      - component: kubernetes\n' > '{{.TEST}}/kind.yaml' &&
+        printf 'terraform:\n  dependencies:\n    components:\n      - component: network\n' > '{{.TEST}}/kind-tf.yaml' &&
+        printf 'dependencies:\n  tools:\n    yq: 4.53.6\n' > '{{.TEST}}/tools.yaml' &&
+        printf 'components:\n  helmfile:\n    rel:\n      dependencies:\n        components:\n          - component: istio\n'
+        > '{{.TEST}}/component.yaml'
+      - >-
+        files=$({{.X}} sh -c "find '{{.TEST}}' -name '*.yaml' -exec {{.KIND_WIDE}} {} +" | sort | tr '\n' ' ') || exit 1;
+        [ "$files" = '{{.TEST}}/kind-tf.yaml {{.TEST}}/kind.yaml ' ] ||
+        { echo "test:stacks: the kind-wide check printed: $files"; exit 1; }
+      - >-
+        echo '{"s": {"components": {"terraform": {"net": {},
+        "base": {"metadata": {"type": "abstract"}, "dependencies": {"components": [{"component": "gone"}]}},
+        "off": {"metadata": {"enabled": false}, "dependencies": {"components": [{"component": "gone"}]}},
+        "app": {"dependencies": {"components": [{"component": "net"}, {"component": "gone"},
+        {"component": "rel", "kind": "helmfile"}, {"component": "x", "stack": "other"},
+        {"component": "base"}, {"component": "off"}, {"kind": "helmfile"}]}}},
+        "helmfile": {"rel": {"dependencies": {"components": [{"component": "net", "kind": "terraform"},
+        {"component": "lost", "kind": "terraform"}]}}}}}}' > '{{.TEST}}/stacks.json'
+      - >-
+        out=$({{.X}} sh -c "{{.MISSING}} '{{.TEST}}/stacks.json'") || exit 1;
+        want=$(printf '%s\n' 's: terraform/app needs terraform/gone, which is not in the stack'
+        's: terraform/app needs terraform/base, which is not in the stack'
+        's: terraform/app needs terraform/off, which is not in the stack'
+        's: helmfile/rel needs terraform/lost, which is not in the stack');
+        [ "$out" = "$want" ] || { printf 'test:stacks: the target check printed:\n%s\n' "$out"; exit 1; }
+      - >-
+        echo '{"a": {"components": {"helmfile": {"kiali": {"dependencies": {"components": [{"component": "istio"}]}}}}},
+        "b": {"components": {"helmfile": {"kiali": {}}}}, "c": {"components": {"terraform": {"net": {}}}}}'
+        > '{{.TEST}}/known.json'
+      - >-
+        known=$({{.X}} {{.KNOWN}} '{{.TEST}}/known.json') || exit 1;
+        [ "$known" = '2 1' ] || { echo "test:stacks: the kiali → istio count printed: $known"; exit 1; };
+        echo "test:stacks: dependency checks ok"
 
   test:modules:
     desc: 'OpenTofu fmt, then init (no backend), validate and `tofu test` per module in components/terraform, child modules included'

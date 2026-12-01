@@ -1,6 +1,10 @@
 components:
   helmfile:
     headlamp:
+      # extraManifests below grant access to secrets in the storage namespace, which the minio release creates.
+      dependencies:
+        components:
+          - component: minio
       vars:
         chart_version: 0.46.0
         values:
