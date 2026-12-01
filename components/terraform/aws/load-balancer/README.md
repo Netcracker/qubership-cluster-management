@@ -14,6 +14,7 @@ Creates the Application Load Balancer that publishes the web consoles of a stack
 
 | Instance | Declared in | Needs component (output) | Catalog file |
 | --- | --- | --- | --- |
+| every instance | `vars.kubeconfig_path` | the Kubernetes cluster of the stack (component `kubernetes` or `kubemarine`) | — |
 | `load-balancer` | `vars.vpc_id` | `network` (`.vpc_id`) | `stacks/catalog/aws/load-balancer.yaml` |
 | `load-balancer` | `vars.subnet_ids` | `network` (`.subnet_ids`) | `stacks/catalog/aws/load-balancer.yaml` |
 
