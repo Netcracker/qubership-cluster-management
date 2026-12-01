@@ -5,7 +5,9 @@ Runs a Kubernetes Job and waits until it completes. It is an example of a readin
 <!-- BEGIN_TF_DOCS -->
 ## Component dependencies
 
-None declared in the stack catalog.
+| Instance | Declared in | Needs component (output) | Catalog file |
+| --- | --- | --- | --- |
+| every instance | `vars.kubeconfig_path` | the Kubernetes cluster of the stack (component `kubernetes` or `kubemarine`) | — |
 
 ## Requirements
 

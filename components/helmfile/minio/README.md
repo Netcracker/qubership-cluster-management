@@ -23,5 +23,6 @@ Optional, without a catalog default (set by the stack or by `helmfile.vars`): `h
 
 | Instance | Declared in | Needs component (output) | Catalog file |
 | --- | --- | --- | --- |
+| every instance | `KUBECONFIG` of the stack | the Kubernetes cluster of the stack (component `kubernetes` or `kubemarine`) | — |
 | every helmfile component | `helmfile.vars.nexus_charts` | `nexus` (`.vms[0].internal_address`) | `stacks/catalog/kubemarine/offline.yaml` |
 <!-- END_CATALOG_DOCS -->

@@ -363,13 +363,19 @@ tasks:
       - '{{.X}} task -d local --list >/dev/null'
 
   test:docs:
-    desc: 'docs:check rejects a README without a hand-written purpose (a copy of one module, the checkout is not touched)'
+    desc: >-
+      docs:check rejects a README without a hand-written purpose and one that misses a catalog dependency
+      (copies of two modules, the checkout is not touched)
     vars:
       COPY: '{{.ROOT_DIR}}/.local-runtime/docs-test'
       MODULE: components/terraform/aws/kubernetes/modules/eks-addons
+      # A module that reads a kubeconfig, so its table also has the cluster row.
+      DEP_MODULE: components/terraform/kubernetes/job-wait
+      DOCKER: docker run --rm --network none -w /src
       RUN: >-
-        docker run --rm --network none -v '{{.ROOT_DIR}}/.local-runtime/docs-test:/src:ro' -w /src qcm-docs-lint:local
-        sh docs/docs-lint/docs.sh check
+        {{.DOCKER}} -v '{{.ROOT_DIR}}/.local-runtime/docs-test:/src:ro' qcm-docs-lint:local sh docs/docs-lint/docs.sh check
+      GENERATE: >-
+        {{.DOCKER}} -v '{{.ROOT_DIR}}/.local-runtime/docs-test:/src' qcm-docs-lint:local sh docs/docs-lint/docs.sh generate
     cmds:
       - docker compose -f compose.lint.yml build --quiet docs-check
       - defer: rm -rf '{{.COPY}}'
@@ -381,7 +387,23 @@ tasks:
       - awk 'NR == 1 {print; next} /^<!-- BEGIN_TF_DOCS -->/ {k = 1} k' '{{.MODULE}}/README.md' > '{{.COPY}}/{{.MODULE}}/README.md'
       - >-
         out=$({{.RUN}} 2>&1) && { echo "test:docs: docs:check accepted a README without a purpose"; exit 1; };
-        echo "$out" | grep -q 'hand-written purpose' || { echo "$out"; exit 1; }; echo "test:docs: ok"
+        echo "$out" | grep -q 'hand-written purpose' || { echo "$out"; exit 1; }
+      # A dependencies.components entry added to the catalog: docs:check flags the README, and a fresh generation lists
+      # the entry next to the cluster row.
+      - cp '{{.MODULE}}/README.md' '{{.COPY}}/{{.MODULE}}/README.md' && mkdir -p '{{.COPY}}/{{.DEP_MODULE}}'
+      - tar -C '{{.DEP_MODULE}}' --exclude=.terraform -cf - . | tar -C '{{.COPY}}/{{.DEP_MODULE}}' -xf -
+      - '{{.RUN}} >/dev/null'
+      - >-
+        printf '      dependencies:\n        components:\n          - component: nginx\n'
+        >> '{{.COPY}}/stacks/catalog/kubernetes/job-wait.yaml'
+      - >-
+        out=$({{.RUN}} 2>&1) && { echo "test:docs: docs:check accepted a README without a new catalog dependency"; exit 1; };
+        echo "$out" | grep -q 'job-wait/README.md is out of date' || { echo "$out"; exit 1; }
+      - '{{.GENERATE}} >/dev/null'
+      - >-
+        grep -qF '| `job-wait` | `dependencies.components` | `nginx` (terraform component) |' '{{.COPY}}/{{.DEP_MODULE}}/README.md' &&
+        grep -qF '| every instance | `vars.kubeconfig_path` | the Kubernetes cluster of the stack' '{{.COPY}}/{{.DEP_MODULE}}/README.md' ||
+        { echo "test:docs: the generated table misses the catalog dependency or the cluster row"; exit 1; }; echo "test:docs: ok"
 
   test:render:
     desc: 'Render the Helmfile components of STACK (default {{.STACK}}) without applying them'
