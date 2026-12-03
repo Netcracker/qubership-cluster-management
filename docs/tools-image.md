@@ -4,6 +4,11 @@ The infrastructure tools run in a container of the tools image ([Dockerfile](../
 mounted at the same path and the host network. `devbox shell` ([devbox.json](../devbox.json)) brings the developer
 tools on the host. This page is the single list of the tools and their versions.
 
+Task is in both places: on the host for the developer [Taskfile.yml](../Taskfile.yml), and in the image for the
+operator Taskfile [local/Taskfile.yml](../local/Taskfile.yml), which the Atmos workflows call in the container. The
+image keeps no other developer tools. How to run an operator task:
+[Devbox, Taskfiles and the tools container](local-development.md#devbox-taskfiles-and-the-tools-container).
+
 ## Contents and versions
 
 | Tool | Version | Where |
@@ -19,18 +24,13 @@ tools on the host. This page is the single list of the tools and their versions.
 | Kubemarine | 0.55.0 | tools image |
 | sops, age | 3.13.3, 1.3.2 | tools image |
 | crane, yq | 0.22.1, 4.53.6 | tools image |
+| gpg, gpg-agent | Ubuntu package (for sops) | tools image |
 
 The Dockerfile pins the versions; a version change also needs the new `<TOOL>_SHA256_AMD64` and `_ARM64` build args,
 or the build fails. The first task that needs the tools builds the image, and a Dockerfile change rebuilds it.
 
 Not in the image: unzip, binutils, python3-venv, gpgsm/dirmngr, the Docker CLI and Compose, Terraform; a derived image
 installs what it needs.
-
-## Task in both places
-
-The tools image keeps production tools only, Task among them for the operator Taskfile
-[local/Taskfile.yml](../local/Taskfile.yml), which the Atmos workflows call in the container.
-From `devbox shell` on the host, `task ops -- <task>` runs an operator task in the container.
 
 ## Image tags
 
@@ -51,7 +51,7 @@ Edit the [Dockerfile](../Dockerfile); `task image` (or any task that starts the 
    <TOOL>_SHA256_ARM64 TARGETARCH`, download with `fetch URL FILE SHA_AMD64 SHA_ARM64` into `/out`, run
    `strip-check /out/<tool> version` for a Go binary (strip, start check), and add `COPY --from=<tool> /out/ /usr/local/bin/`
    to the final stage. Take the hashes from the project's release checksums; a mismatch fails the build.
-4. A system package goes into the `rootfs` stage's `apt-get install`; one that needs perl needs the
+4. **System package:** a package goes into the `rootfs` stage's `apt-get install`; one that needs perl needs the
    [perl note](#image-notes).
 
 ## Bumping a tool by hand
@@ -66,11 +66,12 @@ not a package manifest. The same goes for `devbox.lock`. To bump a tool:
    check the build.
 4. Task and the other Devbox packages: `devbox update <package>` (or `devbox update` for all) rewrites `devbox.lock`;
    commit it with `devbox.json`. Keep `devbox-version` in `.github/workflows/*.yml` in step with the local Devbox.
-5. Images inside Taskfiles, which Dependabot does not see either: `SYSTEM_IMAGES` of `lab:cache-warm` in the
-   [Taskfile](../Taskfile.yml) (the k3s system images `rancher/mirrored-coredns-coredns`, `mirrored-metrics-server` and
-   `mirrored-pause`: change them with the k3s version of Floci, the image in [local/compose.yml](../local/compose.yml))
-   and `ALPINE_IMAGE` (the warm-up, `lab:release` and the Docker queries of [local/lab-env.sh](../local/lab-env.sh)).
-   `ALPINE_IMAGE` keeps the digest of `local/lab/Dockerfile`, which Dependabot updates.
+5. Images inside Taskfiles, which Dependabot does not see either, are two variables of the
+   [Taskfile](../Taskfile.yml). `SYSTEM_IMAGES` of `lab:cache-warm` lists the k3s system images
+   `rancher/mirrored-coredns-coredns`, `mirrored-metrics-server` and `mirrored-pause`; change them together with the
+   k3s version of Floci, whose image is in [local/compose.yml](../local/compose.yml). `ALPINE_IMAGE` serves the
+   warm-up, `lab:release` and the Docker queries of [local/lab-env.sh](../local/lab-env.sh); it keeps the digest of
+   `local/lab/Dockerfile`, which Dependabot updates.
 
 ## Image notes
 

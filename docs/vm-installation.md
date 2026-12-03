@@ -75,7 +75,7 @@ Run the commands from the repository root in a Linux shell (a Linux VM or WSL 2)
 [Task](https://taskfile.dev) among them ([Taskfile.yml](../Taskfile.yml), `task --list`). The infrastructure tools
 run in the tools container ([Dockerfile](../Dockerfile), [compose.yml](../compose.yml)) with the checkout mounted
 at the same path and the host network. The image has
-production tools only ([Tools image](tools-image.md)).
+no developer tools other than Task ([Tools image](tools-image.md)).
 
 ```bash
 devbox shell
@@ -83,7 +83,8 @@ task tools:shell   # builds the image for this machine's platform when the Docke
 ```
 
 Run the rest of this guide in that shell: `task -d local …`, `atmos`, `sops`, `age-keygen` and `kubectl` exist only
-in the tools image. From `devbox shell` on the host, run an operator task as `task ops -- <task> …` instead.
+in the tools image. From `devbox shell` on the host, run a tool as `task run -- <command>` and an operator task as
+described in [operator tasks](local-development.md#devbox-taskfiles-and-the-tools-container).
 Every task that uses the tools starts the container the same way, so a Dockerfile change is picked up on the next task.
 To run the CI build of the image instead: [image tags](tools-image.md#image-tags).
 

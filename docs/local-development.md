@@ -33,9 +33,10 @@ reference only, nothing reads it automatically. On Linux and WSL 2 it is not nee
 
 Every task that uses the tools starts the tools container first: a Dockerfile change rebuilds the image and recreates
 the container, an unchanged one is skipped.
-The tools image keeps production tools only, Task among them ([Tools image](tools-image.md#task-in-both-places)).
-`task --list` shows every task; `task run -- <command>` runs a tool (`task run -- atmos describe stacks`) and
-`task ops -- <task>` an operator task.
+The tools image keeps the infrastructure tools and Task, no other developer tools ([Tools image](tools-image.md)).
+`task --list` shows every task; `task run -- <command>` runs a tool (`task run -- atmos describe stacks`).
+An operator task ([local/Taskfile.yml](../local/Taskfile.yml)) runs as `task ops -- <task>` from `devbox shell` and as
+`task -d local <task>` inside `task tools:shell`.
 
 ```bash
 task lab:up                                   # Floci AWS + tools container; CLOUD=azure for Floci Azure (CA trusted too)
@@ -346,6 +347,7 @@ from the cache. The cache is per checkout (`.local-runtime/home/.cache/helm/cont
 checkout downloads each chart once. Each attempt and its error are printed after `hook[prepare] logs |` (stdout only;
 helmfile drops a hook's stderr). If all attempts fail, the step fails with helm's own error: resume it with
 `--from-step`.
+
 ## Lab internals
 
 How the lab tasks work inside, for changing them.
