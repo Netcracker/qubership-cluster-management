@@ -2,10 +2,6 @@
 
 Creates an Ingress for the nginx example and waits until the ingress controller assigns it a load-balancer address. It is an example of a readiness wait in a stack.
 
-## Notes
-
-- It needs `kubernetes/nginx` (the Service it routes to) and the `traefik` component (its ingress class).
-
 <!-- BEGIN_TF_DOCS -->
 ## Component dependencies
 
