@@ -1,6 +1,4 @@
-# Quality gate and cost-allocation tags
-
-## Quality gate
+# Quality gate
 
 `task lint` runs the checks below, each scanner in its own image pinned by tag and digest (`compose.lint.yml`), with
 the checkout mounted read-only and no network. The same command runs locally and in the `Quality gate` GitHub
@@ -8,7 +6,7 @@ workflow (`.github/workflows/lint.yml`).
 
 | Task | Checks | Settings |
 |---|---|---|
-| `lint:copies` | Every `components/terraform/<cloud>/<module>/cost_tags.tf` is identical to the one in `aws/network` | `taskfiles/lint.yml` |
+| `lint:copies` | Every `components/terraform/<cloud>/<module>/cost_tags.tf` ([cost-allocation tags](deployment.md#cost-allocation-tags)) is identical to the one in `aws/network` | `taskfiles/lint.yml` |
 | `lint:leaks` | The child modules (`components/terraform/<cloud>/<component>/modules/`): no cloud account or subscription IDs in context, SSH public keys or private keys (the all-zero account of test mocks is allowed). With `LEAK_EXTRA_PATTERNS=<file>` also the patterns of that file, kept outside the repository, over the whole working tree. `taskfiles/leakscan/repo.patterns` is checked over the whole working tree too: references to documents that are not part of the repository | `taskfiles/leakscan/generic.patterns`, `taskfiles/leakscan/repo.patterns` |
 | `lint:docs` | `task docs:check`: every component and module has a `README.md` with a `# <name>` title and a hand-written purpose before the generated block, and the generated block equals a fresh generation (terraform-docs and the stack catalog, `docs/docs-lint`). Stack overrides, lock-file updates and text outside the markers do not change it | `docs/docs-lint/terraform-docs.yml`, `docs/deps.yq`, `docs/helmfile-params.yq` |
 | `lint:tflint` | OpenTofu modules under `components/terraform` and `providers`: the bundled `terraform` ruleset, `recommended` preset, naming, required versions and providers | `.tflint.hcl` |
@@ -89,56 +87,3 @@ key with rotation), the AKS network policy (`azure`). `task e2e` on Floci (AWS a
 these except the Kubernetes VMs of `aws/vms`, which the reference stacks do not create there (`tofu test` covers them;
 the instance settings are the same as Nexus). Floci does not store the AKS network profile, so the policy is not read
 back there. A new exception for a finding that can be fixed needs the same check, and a reason in the comment above it.
-
-## Kubernetes API access and HTTPS
-
-| Variable | Module | Default | Effect |
-|---|---|---|---|
-| `public_access_cidrs` | `aws/kubernetes` | `[]` | CIDRs that may reach the public EKS endpoint. Empty: no public endpoint, the API is reachable from inside the VPC only |
-| `api_server_authorized_ip_ranges` | `azure/kubernetes` | none (required) | CIDRs that may reach the AKS API server. At least one, so an open API is a decision of the stack |
-| `certificate_arn` | `aws/load-balancer` | `null` | ACM certificate: HTTPS listener on 443 with the `ELBSecurityPolicy-TLS13-1-2-2021-06` policy, HTTP redirects to it. Null: plain HTTP on 80 |
-
-A real stack lists its operator and CI runner CIDRs, for example in the component's `vars`. The Floci lab stacks
-(`customer1`, `customer2`) set `0.0.0.0/0`, because the lab and the runners reach the API from outside the network;
-that value in a module's `trivy.tfvars` fails the gate (AWS-0040, AWS-0041).
-
-## Cost-allocation tags
-
-The cloud resources of a stack carry the same tags (labels on GCP):
-
-| Tag | Value |
-|---|---|
-| `tenant`, `stage`, `environment`, `cloud` | Atmos stack vars |
-| `managed-by` | `qubership-cluster-management` |
-
-Extra tags come from the `cost_tags` var. Set it in the `terraform` section of a stack, for example in a customer's
-`_defaults.yaml`, so that it reaches the Terraform components only, not the Helmfile ones:
-
-```yaml
-terraform:
-  vars:
-    cost_tags:
-      cost-center: cc-1234
-      owner: platform-team
-```
-
-Only the cloud modules (`components/terraform/aws|azure|gcp/*`) declare it. `kubernetes/*` and `kubemarine` create
-in-cluster objects, not cloud resources, so they are not tagged; OpenTofu warns about the undeclared value there and
-ignores it.
-
-**Replaced tags.** Before these tags the modules set `Environment` and `ManagedBy = "terraform"` (AWS, Azure VMs) and
-the labels `environment` and `managed_by = "terraform"` (GCP VMs). They are gone: the next apply of an existing stack
-retags its resources in place (`Environment` becomes `environment`, `ManagedBy`/`managed_by` becomes `managed-by` with
-the value `qubership-cluster-management`). Cost reports, budgets and policies that select on the old keys or on
-`terraform` must switch to the new ones. `Name` and `Role` stay.
-
-The mandatory tags win over extra keys of the same name. Keys and values follow the GCP label rules (lowercase
-letters, digits, `_` and `-`, up to 63 characters), so a stack tags the same way on every cloud; mandatory values are
-lowercased and other characters replaced with `-`. Each cloud module has the same `cost_tags.tf` (`task lint:copies`
-checks it); copies, not a symlink, because a Windows checkout without `core.symlinks` turns a symlink into a text file.
-
-| Cloud | How | Not tagged |
-|---|---|---|
-| AWS | Provider `default_tags`; the EC2 root volumes explicitly (`root_block_device.tags`) | — |
-| GCP | Provider `default_labels`; the GKE node VMs and disks through `node_config.resource_labels` (updated in place); the VM boot disks through `boot_disk.initialize_params.labels` | Boot disks of VMs that existed before the labels: `initialize_params` is ForceNew, so the labels are ignored on existing VMs (`ignore_changes`) instead of recreating them |
-| Azure | `tags` on each taggable resource; the AKS node pool (`default_node_pool.tags`: the scale set and its instances); the cluster tags reach the node resource group and the resources AKS creates there (load balancer, public IPs, NSG, route table, identities) | OS disks of the VMs (`os_disk` has no tags, and VM tags are not copied to the disk) and of the AKS nodes. Cover them with Azure Cost Management tag inheritance (subscription or resource group tags applied to the cost records) |
