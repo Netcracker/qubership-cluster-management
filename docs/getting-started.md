@@ -30,7 +30,7 @@ and `lab:stop` does not destroy. Choose AWS or Azure for your first run; startin
 
 On Linux, install [Docker Engine](https://docs.docker.com/engine/install/) with the Compose plugin. On Windows, run
 everything below in WSL 2, with Docker Engine installed inside the WSL distribution; see
-[Windows laptop (WSL 2)](local-development.md#windows-laptop-wsl-2) for WSL memory, the checkout location, VPN and proxy.
+[Windows laptop (WSL 2)](windows-wsl.md) for WSL memory, the checkout location, VPN and proxy.
 [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) with the WSL 2 backend and WSL
 integration for your distribution works as well; it needs
 Settings → Resources → Network → **Enable host networking**: the tools container uses the host network to reach
@@ -320,8 +320,8 @@ after the destroy: it also removes the persisted Floci data (`local/floci-data`,
 (workflow file `customers/customer1/staging-terraform`) and Azure customer1 (`CLOUD=azure`) were run on an arm64 Ubuntu
 24.04 VM. Three of them ran at the same time on one Docker host in lab environments 1–3 (AWS, AWS, Azure; see
 [parallel lab environments](local-development.md#parallel-lab-environments)), each a full `task e2e` through the image
-cache: about 35 minutes each with an empty cache, 10–12 minutes with a warm one. The Azure port-forward steps and the
-complete sequence on a clean Windows + WSL 2 machine have not been verified there.
+cache: about 35 minutes each with an empty cache, 10–12 minutes with a warm one. The Azure port-forward steps have
+not been verified there. For Windows, see [Windows laptop (WSL 2)](windows-wsl.md).
 
 See [local development](local-development.md) for internals and recovery, [architecture](architecture.md)
 for imports and values, and [five-page diagrams](diagrams/README.md) for visual explanations.
