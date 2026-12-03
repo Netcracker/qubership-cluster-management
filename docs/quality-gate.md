@@ -102,28 +102,6 @@ A real stack lists its operator and CI runner CIDRs, for example in the componen
 (`customer1`, `customer2`) set `0.0.0.0/0`, because the lab and the runners reach the API from outside the network;
 that value in a module's `trivy.tfvars` fails the gate (AWS-0040, AWS-0041).
 
-## Existing stacks: resources the next apply recreates or changes
-
-Checked against the AWS provider pinned in the lock files (6.70 for `aws/nexus`, 6.71 for `aws/vms`): `encrypted` in
-`aws_instance.root_block_device` is ForceNew. On an account that already has these instances, `tofu plan` shows:
-
-| Resource | Change | Effect |
-|---|---|---|
-| `aws_instance` in `aws/nexus` and `aws/vms` | **Recreated** (`encrypted = true`) | Root volume data is lost; instance ID and IP change. `aws/nexus` is also recreated by any change of `user-data.sh.tftpl` (`user_data_replace_on_change`), so one apply recreates it only once |
-| `aws_eks_cluster` encryption (`encryption_config`, KMS key) | In place | Secrets encryption is added to the running cluster. It cannot be removed afterwards |
-| `metadata_options` (IMDSv2) on the instances | In place | Applies on the instance that is recreated anyway |
-| `vpc_config`: `endpoint_private_access`, `public_access_cidrs` | In place | See the section above for the empty default |
-
-Before the apply:
-- Nexus: back up the blob store and the database (`/opt/sonatype-work/nexus3`) with Nexus' own backup task, or copy the
-  directory off the instance, and restore it on the new one. If the blob store sits on the root volume, it is lost
-  otherwise.
-- VMs and anything else on a root volume: either accept the recreation, or keep the instance: stop it, snapshot the
-  root volume, copy the snapshot with encryption on, register an AMI from the copy and recreate from that AMI (the
-  instance is still recreated, but with its data).
-- Run `tofu plan` and check that only the listed resources are replaced. Do not apply on a stack whose Nexus holds the
-  only copy of artifacts.
-
 ## Cost-allocation tags
 
 The cloud resources of a stack carry the same tags (labels on GCP):
