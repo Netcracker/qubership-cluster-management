@@ -232,8 +232,8 @@ and cloud defaults, the cloud network, the shared application catalogs, and the
 
 | Catalog file | What it supplies |
 |---|---|
-| `aws-vms.yaml`, `azure-vms.yaml` or `gcp-vms.yaml` | Maps `jump-host`, `nexus`, and `vms` (sizes and ports, inheriting the abstract `vm-group`) to the cloud VM module. The groups consume network outputs and have separate state. The workflow applies them sequentially because they share a module working directory. |
-| `install.yaml` | Passes VM outputs to the installer (Calico with `crossSubnet: false`). OpenTofu generates the inventory and runs Kubemarine on the operator machine. Kubemarine connects to the nodes through the jump host. |
+| `aws-vms.yaml`, `azure-vms.yaml` or `gcp-vms.yaml` | Maps `jump-host`, `nexus`, and `vms` (sizes and ports, inheriting the abstract `vm-group`) to the cloud VM module. The groups consume network outputs and have separate state. The workflow applies them sequentially because they share a module working directory. The matching `-data-disks` fragment (opt-in, imported after it) declares the data disks of the nodes: etcd on the control planes and containerd on every node. |
+| `install.yaml` | Passes VM outputs to the installer (Calico with `crossSubnet: false`). It also reads the `disks` output of `vms` into `settings.vm_disks` for the `disks` workflow step, which prepares the data disks on each node before Kubemarine (see [Data disks](vm-installation.md#data-disks)). OpenTofu generates the inventory and runs Kubemarine on the operator machine. Kubemarine connects to the nodes through the jump host. |
 | `offline.yaml` | Reads the private Nexus address from OpenTofu state and the chart versions from the bundle manifest. Supplies the repository URL and SOCKS proxy to the shared Helmfile components. |
 
 See the [VM installation guide](vm-installation.md) for deployment, access, and deletion commands.

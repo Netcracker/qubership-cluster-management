@@ -271,9 +271,9 @@ import:
 
 The customer1 Kubemarine stack examples for AWS and Azure import it, and their workflows run the `disks` step. There
 is no Kubemarine workflow for GCP: the GCP stacks do not import `gcp-vms-data-disks`, and a GCP stack that does must
-run `task -d local vms:disks` itself between `nodes` and `kubemarine`. The fragment declares the disks under
-`data_disks` (all nodes) and `vms.<name>.data_disks` (a VM's map replaces the group's, so the control planes list both
-disks). On Azure the etcd disks set `caching: None`: etcd is bound by fsync, and Azure recommends no host caching for
+run `task -d local vms:disks` itself after `nodes` and before `nexus` and `kubemarine`, as the AWS and Azure workflows
+do. The fragment declares the disks under `data_disks` (all nodes) and `vms.<name>.data_disks` (a VM's map replaces
+the group's, so the control planes list both disks). On Azure the etcd disks set `caching: None`: etcd is bound by fsync, and Azure recommends no host caching for
 write-heavy disks.
 
 | Disk | VMs | Size | Slot | Mounted at |
