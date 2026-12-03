@@ -6,7 +6,7 @@ Creates the Nexus Repository VM that serves packages, container images and chart
 
 - The VM is configured by its user data; a change of the user data replaces the VM.
 - At first boot the VM downloads the Nexus archive from `download.sonatype.com`, so it needs Internet access then.
-- With `nexus_wait_for_ready: true` the apply waits until Nexus reports that it accepts writes. It is false by default; the stack catalog sets it, and the destroy workflow turns it off.
+- The stack catalog sets `nexus_wait_for_ready: true`, so the apply waits until Nexus reports that it accepts writes; the destroy workflow turns it off.
 
 <!-- BEGIN_TF_DOCS -->
 ## Component dependencies

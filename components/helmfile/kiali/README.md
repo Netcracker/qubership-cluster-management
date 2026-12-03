@@ -5,7 +5,7 @@ Installs the Kiali operator from the `kiali-operator` chart into the `kiali-oper
 ## Notes
 
 - With `nexus_charts` set, the `kiali-operator` chart comes from the Nexus chart repository instead of the public one.
-- It needs the `istio` component: the Kiali custom resource goes into the `istio-system` namespace.
+- The Kiali custom resource goes into the `istio-system` namespace, which the `istio` release creates.
 
 <!-- BEGIN_CATALOG_DOCS -->
 ## Parameters

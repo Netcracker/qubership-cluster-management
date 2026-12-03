@@ -7,7 +7,6 @@ Creates the Application Load Balancer that publishes the web consoles of a stack
 - It reads the cluster node and the Kubernetes services, so it is applied after the applications.
 - `data.aws_instance.node` needs exactly one running instance in the VPC: the node of the local lab.
 - The host rules are fixed: `argocd.localhost`, `kiali.localhost`, `minio.localhost` and `headlamp.localhost`.
-- Without `certificate_arn` the load balancer serves plain HTTP; with it, HTTP redirects to HTTPS.
 
 <!-- BEGIN_TF_DOCS -->
 ## Component dependencies
