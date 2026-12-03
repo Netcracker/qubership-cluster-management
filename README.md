@@ -12,23 +12,22 @@ Workflows define the order of deployment and deletion.
 Both paths use shared Helmfile components. Managed stacks use public chart repositories.
 Kubemarine stacks use the chart repository and versions from the Nexus bundle.
 
-## Developer tasks
+## Quick start
 
-From a Linux shell with Docker and Docker Compose (a Linux VM, WSL 2) and [Devbox](https://www.jetify.com/devbox),
-in the repository root. `devbox shell` brings [Task](https://taskfile.dev) and the other developer tools
-([devbox.json](devbox.json)); the infrastructure tools run in a container of the tools image, rebuilt when the
-Dockerfile changes:
+In the repository root, on Linux or WSL 2 with Docker, Docker Compose and [Devbox](https://www.jetify.com/devbox).
+The first time, follow [First run with Floci](docs/getting-started.md); on Windows, set up
+[WSL 2](docs/windows-wsl.md) first.
 
 ```bash
 devbox shell
-task --list                       # everything below and more
-task test                         # stacks, module validation and tests, script syntax; changes nothing
-task lint                         # quality gate: tflint, Trivy (misconfiguration, secrets), yamllint; Docker only
-task e2e                          # what CI deploys: Floci up, deploy, check, destroy, release (CLOUD=azure; KEEP=true keeps the lab; customer2 has no destroy workflow: CUSTOMER=customer2 KEEP=true)
-task tools:shell                  # a shell with Atmos, OpenTofu, kubectl, Kubemarine...
-task image:release                # the linux/amd64 tools image, as CI builds it (qcm-tools:local)
-task docs:diagrams                # regenerate docs/diagrams (manual; docs:diagrams:check compares)
+task --list                       # every task
+task test                         # stacks, modules and scripts; changes nothing
+task lint                         # quality gate
+task e2e                          # local AWS lab: up, deploy, check, destroy, release (CLOUD=azure, KEEP=true)
 ```
+
+`task e2e` deploys a whole lab and takes the longest on its first run, with an empty image cache.
+The other tasks and the tools container: [Devbox, Taskfiles and the tools container](docs/local-development.md#devbox-taskfiles-and-the-tools-container).
 
 ## Documentation
 
@@ -39,6 +38,7 @@ task docs:diagrams                # regenerate docs/diagrams (manual; docs:diagr
 1. [Windows laptop (WSL 2)](docs/windows-wsl.md): WSL, Docker, checkout, VPN and proxy on a Windows laptop.
 1. [Quality gate](docs/quality-gate.md): `task lint`, its scanners and accepted findings.
 1. [VM installation](docs/vm-installation.md): Kubemarine, the offline bundle and its GitHub release.
-1. [Deploy to real cloud accounts](docs/deployment.md): Azure and Google Cloud accounts, API access, cost-allocation tags.
+1. [Deploy to real cloud accounts](docs/deployment.md): AWS, Azure and Google Cloud accounts, VMs, backup, API access,
+   cost-allocation tags.
 1. [Upgrading](docs/upgrading.md): what to do on an existing checkout or stack after a change.
 1. [Architecture](docs/architecture.md) and its [diagrams](docs/diagrams/README.md): layout, imports, workflows, values.
