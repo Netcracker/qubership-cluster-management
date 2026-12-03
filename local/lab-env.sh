@@ -18,7 +18,7 @@
 #   projects qcm-lab-N, qcm-lab-N-azure; network qcm-lab-N (10.99.N.0/24); environment names <name>-sN;
 #   host ports in 20000+1000*N .. +999.
 # admit (after acquire) waits until the host has memory for the lab: see cmd_admit.
-# Usage: local/lab-env.sh acquire | admit | check | show | list | stop-all | release
+# Usage: local/lab-env.sh acquire | admit | check | show | list | stop-all | release | selftest
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -152,6 +152,17 @@ mem_available() {
         awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo
 }
 
+# When the lease of network NET was taken, in UTC as sortable_time writes it. Docker's own .Created is in the local
+# time zone with an offset ("2026-12-03 15:12:11.4 +0530 IST"), which does not sort against UTC; an unexpected form
+# stops the admission instead of leaving a lease out of the count.
+lease_time() {
+    local t
+    t=$(docker network inspect -f '{{.Created.UTC.Format "2006-01-02T15:04:05.000000000"}}' "$1")
+    [[ $t =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{9}$ ]] ||
+        die "Unexpected creation time of network $1: '$t'."
+    echo "$t"
+}
+
 # A Docker timestamp in a form that sorts as text: Go trims trailing zeros of the fraction (…50.4028Z, …50.40281658Z).
 sortable_time() {
     local t=${1%Z} f=
@@ -176,9 +187,8 @@ leases_counted() {
     for net in $(docker network ls --format '{{.Name}}' | grep -E "^($LEGACY|qcm-lab-[0-9]+)$"); do
         slot=${net#qcm-lab-}; [[ $net == "$LEGACY" ]] && slot=0
         ((slot != $1)) || continue
-        IFS='|' read -r created budget < <(docker network inspect \
-            -f '{{.Created}}|{{index .Labels "qcm.lab.mem_mib"}}' "$net")
-        created=$(sortable_time "$created")
+        created=$(lease_time "$net")
+        budget=$(docker network inspect -f '{{index .Labels "qcm.lab.mem_mib"}}' "$net")
         running "$slot" || { [[ $created < $2 && $created > $4 ]] || continue; }
         [[ $budget =~ ^[1-9][0-9]*$ ]] || budget=$3
         echo "$slot $budget"
@@ -202,8 +212,8 @@ mem_total() {
 # Admission of a new lab on a shared Docker host: waits (up to QCM_LAB_ADMIT_WAIT seconds, default 1800) until the
 # budgets of the other labs (leases_counted) plus its own (QCM_LAB_MEM_MIB) fit the host memory less
 # QCM_LAB_MEM_RESERVE_MIB (default 8192 as LAB_MEM_RESERVE_MIB in Taskfile.yml: ~3.3 GB base plus a 5 GB floor;
-# QCM_LAB_MEM_CAPACITY_MIB sets the capacity directly; host memory: mem_total), and the host has QCM_LAB_MEM_MIB available now (other
-# workloads of the host). Leases are served in the order they were taken, so
+# QCM_LAB_MEM_CAPACITY_MIB sets the capacity directly; host memory: mem_total), and the host has QCM_LAB_MEM_MIB
+# available now (other workloads of the host). Leases are served in the order they were taken, so
 # parallel lab:up calls queue instead of all starting and running out of memory together. Budgets are peaks: a lab
 # grows to its peak only during the deployment, which is why free memory at the start says little.
 # A lab of this checkout that already runs, and QCM_LAB_MEM_MIB=0, skip the check.
@@ -224,7 +234,7 @@ cmd_admit() {
         cap=$((${total%% *} - reserve))
         echo "Lab memory: host ${total%% *} MiB (${total#* }) less the reserve ${reserve} MiB = capacity ${cap} MiB." >&2
     fi
-    mine=$(sortable_time "$(docker network inspect -f '{{.Created}}' "$(network_of "$slot")")")
+    mine=$(lease_time "$(network_of "$slot")")
     SECONDS=0
     while :; do
         earlier=$(leases_counted "$slot" "$mine" "$default" "$(time_ago $((wait + 600)))")
@@ -347,6 +357,19 @@ cmd_release() {
     echo "Lab environment $slot released."
 }
 
+# Self-check of the lease times admit compares (task test): two networks created one after the other must sort in that
+# order and after the UTC time a minute ago, as two labs started together are.
+cmd_selftest() {
+    local a=qcm-admit-selftest-a b=qcm-admit-selftest-b ta tb since
+    trap 'docker network rm "$a" "$b" >/dev/null 2>&1 || true' RETURN
+    since=$(time_ago 60)
+    docker network create "$a" >/dev/null && docker network create "$b" >/dev/null
+    ta=$(lease_time "$a") tb=$(lease_time "$b")
+    [[ $since < $ta && $ta < $tb ]] ||
+        die "Lease times do not sort: a minute ago $since, first $ta, second $tb."
+    echo "Lease times sort: a minute ago $since < first $ta < second $tb."
+}
+
 case ${1:-} in
     acquire) cmd_acquire ;;
     admit) cmd_admit ;;
@@ -355,5 +378,6 @@ case ${1:-} in
     list) cmd_list ;;
     stop-all) cmd_stop_all ;;
     release) cmd_release ;;
+    selftest) cmd_selftest ;;
     *) sed -n '2,19s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac
