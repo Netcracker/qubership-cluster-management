@@ -318,10 +318,12 @@ cmd_release() {
         docker network inspect "$n" >/dev/null 2>&1 || continue
         ids=$(docker ps -aq --filter "network=$n" --filter label=io.floci)
         [[ -n $ids ]] || continue
-        # The k3s data volumes of slot 0 (floci-aws-eks-<cluster>: no namespace, no label), by the exact names its own
-        # nodes on this lab network mount.
+        # The volumes of slot 0 that carry no namespace: the k3s data of its nodes (floci-aws-eks-<cluster>) and the
+        # ECR registry data (floci-aws-ecr-registry-data), by the exact names its own containers on this lab network
+        # mount. Azure node volumes go with lab:node-volumes once their nodes are removed here.
         # shellcheck disable=SC2086
-        nodes+=" $(docker inspect -f '{{range .Mounts}}{{.Name}} {{end}}' $ids | tr ' ' '\n' | grep -E '^floci-aws-eks-' || true)"
+        nodes+=" $(docker inspect -f '{{range .Mounts}}{{.Name}} {{end}}' $ids | tr ' ' '\n' |
+            grep -E '^floci-aws-(eks-|ecr-registry-data$)' || true)"
         # -v: a k3s node has anonymous volumes (VOLUME of its image) that nothing could attribute to a slot later.
         # shellcheck disable=SC2086
         docker rm -f -v $ids >/dev/null
@@ -335,8 +337,8 @@ cmd_release() {
     [[ -z $ids ]] || docker rm -f $ids >/dev/null
     # What Floci made for this slot (namespace sN: containers, VPC networks floci-aws-sN-vpc-*, ECR registry data, EC2
     # volume store...): a later owner of the slot starts empty. Slot 0 has no namespace, so nothing tells its other
-    # objects (VPC networks, EC2 volume store, registry) from ones of an older lab; they stay. Its k3s data volumes are
-    # removed above, by the names its nodes mounted.
+    # objects (VPC networks, EC2 volume store) from ones of an older lab; they stay. Its k3s data and registry data
+    # volumes are removed above, by the names its containers mounted.
     if ((slot > 0)); then
         ids=$(docker ps -aq --filter "label=floci_namespace=s$slot")
         # shellcheck disable=SC2086
