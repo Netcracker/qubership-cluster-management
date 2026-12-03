@@ -743,10 +743,7 @@ tasks:
           echo 'No cluster in the state of {{.STACK}}: skipping the services in the cluster.'
           {{.X}} task -d local logs:run STACK={{.STACK}} -- atmos workflow destroy-infra -f {{.WORKFLOWS}}
         if: test "{{.CLUSTERS}}" -eq 0 -a "{{.NETWORKS}}" -gt 0
-      # Floci keeps a deleted cluster's k3s data in the volume floci-aws-[sN-]eks-<cluster>; a new cluster with the same
-      # name would reuse it and fail on the old node address. Remove such volumes once no container uses them.
-      - >-
-        docker volume ls -q --filter dangling=true | grep -E '^floci-aws-(s[0-9]+-)?eks-' | xargs -r docker volume rm >/dev/null
+      - task: lab:node-volumes
 
   # --- Seed of the existing-infrastructure lab stack (local/lab/seed-existing) -----------------------------------
   # L3: lab:up, lab:seed:existing, lab:deploy STAGE=staging-existing, lab:assert:existing, lab:destroy
@@ -831,6 +828,19 @@ tasks:
     cmds:
       - bash local/lab-env.sh stop-all
 
+  # Floci keeps the k3s data of a deleted cluster in a volume: floci-aws-[sN-]eks-<cluster> for EKS, floci-az-aks-<id>
+  # for AKS (Floci Azure has no slot namespace). A new EKS cluster with the same name reuses it and fails on the old node
+  # address. Release removes the EKS volumes of slot N by their name prefix; this task also covers slot 0 and AKS, whose
+  # names carry no slot, and runs right after destroy, while the lab keeps its slot. Only volumes no container uses, running or stopped: a stopped lab keeps its own. Host-wide: a
+  # dangling node volume is of a deleted cluster, whichever lab made it. A volume another lab mounts between ls and rm
+  # stays, and that is no reason to stop the destroy or release that called this.
+  lab:node-volumes:
+    internal: true
+    cmds:
+      - cmd: >-
+          docker volume ls -q --filter dangling=true | grep -E '^floci-(aws-(s[0-9]+-)?eks|az-aks)-' | xargs -r docker volume rm >/dev/null
+        ignore_error: true
+
   lab:release:
     desc: 'After lab:destroy: remove the emulators of this checkout and give its lab environment back to the host'
     cmds:
@@ -838,6 +848,8 @@ tasks:
         vars: {RUN: lab:release}
       # Checks the owner first, detaches the image cache, runs compose down for both clouds, removes what Floci made.
       - bash local/lab-env.sh release
+      # The k3s data volumes of the nodes that release removed, in both clouds (Azure ones carry no slot in their name).
+      - task: lab:node-volumes
       # Floci keeps its resources in these folders and starts them again on the next lab:up, then possibly under another
       # slot: a released lab must not come back. Floci writes them as root, so a container removes them.
       # Not while a container of this checkout's lab still runs: a lab from before the slots has no lab.env to release.
