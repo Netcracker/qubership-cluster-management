@@ -1,0 +1,5 @@
+# The build context of `task image:lab` is this directory; the image copies only lab-api.sh. Keep the rest out of the
+# context: the seed fixture of the existing-infrastructure lab stack is OpenTofu code, not part of the sidecar.
+*
+!Dockerfile
+!lab-api.sh
