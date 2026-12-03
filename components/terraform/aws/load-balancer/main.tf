@@ -8,33 +8,35 @@ resource "aws_security_group" "alb" {
   vpc_id      = var.vpc_id
 }
 
-# HTTPS entry, only with a certificate.
+# HTTPS entry, only with a certificate, one rule per allowed CIDR.
 resource "aws_vpc_security_group_ingress_rule" "https" {
-  count = var.certificate_arn != null ? 1 : 0
+  for_each = var.certificate_arn != null ? toset(var.ingress_cidrs) : toset([])
 
   security_group_id = aws_security_group.alb.id
 
   ip_protocol = "tcp"
   from_port   = 443
   to_port     = 443
-  cidr_ipv4   = "0.0.0.0/0"
+  cidr_ipv4   = each.value
 }
 
 resource "aws_vpc_security_group_ingress_rule" "http" {
+  for_each = toset(var.ingress_cidrs)
+
   security_group_id = aws_security_group.alb.id
 
   ip_protocol = "tcp"
   from_port   = 80
   to_port     = 80
-  cidr_ipv4   = "0.0.0.0/0"
+  cidr_ipv4   = each.value
 }
 
 
-# Accepted until 2027-02-17: public by design, the ALB publishes the stack UIs to the operators.
+# Accepted until 2027-02-17: public by default, the ALB publishes the stack UIs to the operators; internal = true makes it private.
 #trivy:ignore:AWS-0053:exp:2027-02-17
 resource "aws_lb" "argocd" {
   name               = "${var.environment}-argocd"
-  internal           = false
+  internal           = var.internal
   load_balancer_type = "application"
 
   drop_invalid_header_fields = true
@@ -42,6 +44,12 @@ resource "aws_lb" "argocd" {
   security_groups = [aws_security_group.alb.id]
   subnets         = values(var.subnet_ids)
 
+  lifecycle {
+    precondition {
+      condition     = !var.internal || !contains(var.ingress_cidrs, "0.0.0.0/0")
+      error_message = "An internal load balancer must not allow 0.0.0.0/0: set ingress_cidrs to the networks that may reach it (for example the VPC range)."
+    }
+  }
 }
 
 
