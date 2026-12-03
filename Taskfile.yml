@@ -261,6 +261,12 @@ tasks:
       - task: test:ops
       - task: test:docs
       - task: test:upgrade-plan-filter
+      - task: test:admission
+
+  test:admission:
+    desc: The lease times that lab:up admission compares sort in creation order (two throwaway Docker networks)
+    cmds:
+      - bash local/lab-env.sh selftest
 
   test:stacks:
     desc: 'Validate the Atmos stacks; every dependencies.components entry names a component of the same stack; every terraform component of every stack names an existing components/terraform directory in metadata.component'
