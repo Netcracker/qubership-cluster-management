@@ -1,0 +1,9 @@
+# Private load balancer: an internal ALB, reachable from inside the VPC and the networks connected to it.
+# Import it after catalog/aws/load-balancer.yaml, and set `ingress_cidrs` (the CIDR blocks that may reach ports 80 and
+# 443) in the stack: the default of the component allows every address, and the plan fails for an internal load
+# balancer that still allows 0.0.0.0/0.
+components:
+  terraform:
+    load-balancer:
+      vars:
+        internal: true
