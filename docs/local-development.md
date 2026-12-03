@@ -74,6 +74,30 @@ stay root-owned; give them back once before the first task:
 sudo chown -R "$(id -u):$(id -g)" .local-runtime components/terraform
 ```
 
+## Running the Floci lab
+
+For the AWS and Azure startup, deployment, access checks, and shutdown commands, use
+[First run with Floci](getting-started.md#6-start-and-deploy-aws-customer1).
+See [Workflows and readiness](architecture.md#workflows-and-readiness) for the AWS deployment and deletion order.
+
+Customer2 has a separate sequential deployment:
+
+```bash
+task lab:deploy CUSTOMER=customer2
+```
+
+It excludes Nexus/ALB and currently has no destroy workflow (`task e2e CUSTOMER=customer2 KEEP=true`).
+
+## AWS application endpoints
+
+Slot 0 (other slots: their ports, `task lab:env`): Floci UI `http://127.0.0.1:4500`; configured ALB routes serve
+`http://argocd.localhost`, `http://kiali.localhost`, `http://minio.localhost`, and `http://headlamp.localhost`
+(slot N: `:QCM_LAB_ALB_PORT` after the host name).
+Nexus uses a dynamic host port discovered by OpenTofu ([Nexus readiness](#nexus-readiness-details)); do not
+hardcode 30000.
+Its writable status endpoint returns 200 when ready. MinIO uses persistence.enabled=false;
+data is not expected to survive pod replacement.
+
 ## Parallel lab environments
 
 Every checkout (the main one, a git worktree, a parallel session) gets its own lab environment on the Docker host:
@@ -113,6 +137,11 @@ the Docker daemon configuration or firewall those ranges.
 | Lab sidecars | 4590, 4591 | B+590, B+591 |
 | EKS / AKS APIs, EC2 SSH | 6500–6599 / 6600–6699, 2200–2299 | B+600–699 / B+700–799, B+200–299 |
 | EC2 security-group ports (Nexus) | 30000–30999 | B+800–999 |
+
+A slot whose subnet is in use is skipped. If a VPN, kind or another network already holds 172.18.0.0/16, `lab:up`
+prints "Slot 0 skipped" and leases slot 1 instead; a slot N whose 10.99.N.0/24 is taken is skipped the same way.
+To keep slot 0, run the first `task lab:up LAB_NET_PREFIX=172.28`: the network keeps those octets afterwards. Slots N
+have no override.
 
 Slot 0 keeps the slot-0 layout (no suffix, no namespace, the documented ports), so the first checkout on a host, CI, and a checkout whose existing lab uses
 `aws-local_default` keep their names and URLs. In slot N the ALB routes are `http://argocd.localhost:B+80` and so on;
@@ -250,7 +279,78 @@ Create `local/settings.json` on a new machine as in [First run](getting-started.
 The stacks set NO_PROXY to localhost,127.0.0.1,::1,floci for their tools, and local/lab.sh extends it; download
 proxies come from the shell ([proxies](getting-started.md#4-network-access-proxies-and-providers)).
 
-## Entry points
+## CI
+
+[ci.yml](../.github/workflows/ci.yml) runs on pull requests and on `main` with the tasks above:
+
+| Job | What it runs |
+|---|---|
+| `image` | Builds the tools image and publishes it to GHCR (`<repository>-tools:<commit>`, `latest` on `main`); a fork or Dependabot pull request has no write token, so it builds `task image:release` instead and passes the image on as an artifact |
+| `validate` | `task doctor`, then `task test` with that image |
+| `deploy` | `task doctor`, then `task e2e` per matrix entry (customer1 AWS, customer2 AWS with `KEEP=true`, customer1 Azure); on failure `task lab:diagnostics` |
+
+`Quality gate` ([lint.yml](../.github/workflows/lint.yml)) runs `task lint` and `task docs:diagrams:check` ([quality gate](quality-gate.md)).
+
+`Bundle` ([bundle.yml](../.github/workflows/bundle.yml)) builds and publishes the offline bundle on a `bundle-*` tag or
+a manual run ([bundle release](vm-installation.md#bundle-from-a-github-release)).
+
+To repeat a failed deploy locally, run `task e2e` with the `vars` of its matrix entry.
+
+## Validation and recovery
+
+```bash
+task test
+task run -- atmos workflow deploy-staging -f customers/customer1/staging-terraform --dry-run
+task run -- atmos workflow destroy-staging -f customers/customer1/staging-terraform --dry-run
+task run -- atmos workflow destroy-services -f customers/customer1/staging-terraform --dry-run
+task run -- atmos workflow destroy-infra -f customers/customer1/staging-terraform --dry-run
+```
+
+Parallel-group dry-run does not execute child workflows; inspect them separately.
+`task test` downloads providers and `task test:render` renders charts; neither applies infrastructure.
+Failures leave already-created resources in place. Do not reuse a plan after state changes.
+The main deployment regenerates plans. To resume application installation from a known step, for example:
+
+```bash
+task run -- atmos workflow deploy-platform -f customers/customer1/staging-terraform --from-step minio
+```
+
+Newer Floci attaches the k3s node to a Docker network of its VPC and manages it; `prepare` then never stops the node.
+Floci also keeps a deleted cluster's k3s data in the volume `floci-aws-[sN-]eks-<cluster>`, and a new cluster with the same
+name reuses it: k3s then fails on the earlier node address (`failed to find interface with specified node ip` in
+`docker logs floci-aws-[sN-]eks-<cluster>`). `task lab:destroy` removes such volumes once no container uses them. A cluster
+that already fails this way needs to be recreated: destroy what does not need its API, remove the volume, deploy again:
+
+```bash
+for c in load-balancer kubernetes network; do task run -- atmos terraform destroy $c -s customer1-aws-staging -auto-approve -refresh=false </dev/null; done
+```
+
+```bash
+docker volume ls -q --filter dangling=true | grep -E '^floci-aws-(s[0-9]+-)?eks-' | xargs -r docker volume rm
+```
+
+For Docker Address already in use, compare `docker network inspect <QCM_LAB_NETWORK>` (`task lab:env`; `aws-local_default` in slot 0) with nodes.json.
+The workflow creates Kubernetes before Nexus, which prevents a new collision but does not repair an existing one.
+Do not delete state or shared Docker networks to bypass the failure.
+For local Floci HTTP 502, check proxy bypass. For slow Nexus startup, inspect
+/var/log/nexus-install.log and /opt/sonatype-work/nexus3/log/nexus.log inside its EC2 container.
+A Helm release that fails with `context deadline exceeded` while its pod is still pulling an image (a slow first
+pull) needs more time, not a fix: raise `helm_timeout` (seconds; default 600, the lab stacks set 1200) in the
+stack's top-level `helmfile.vars` section, or per component in `components.helmfile.<name>.vars`, then resume the
+workflow from that step with `--from-step`.
+A chart download that fails with `Client.Timeout exceeded while awaiting headers` (GitHub release assets sometimes
+answer slowly) is retried: a `prepare` hook of each release (`components/helmfile/warm-chart.sh`, shared through
+`components/helmfile/warm-chart-hook.yaml`) puts the chart into helm's content cache with up to 5 attempts
+(`CHART_WARM_ATTEMPTS`) before helm diff and upgrade, which then read it
+from the cache. The cache is per checkout (`.local-runtime/home/.cache/helm/content`), so the first deploy of a new
+checkout downloads each chart once. Each attempt and its error are printed after `hook[prepare] logs |` (stdout only;
+helmfile drops a hook's stderr). If all attempts fail, the step fails with helm's own error: resume it with
+`--from-step`.
+## Lab internals
+
+How the lab tasks work inside, for changing them.
+
+### Entry points
 
 | Entry point | Where it runs | Behavior |
 |---|---|---|
@@ -363,37 +463,13 @@ Files and Docker volumes remain; run a successful destroy before stopping the en
 OpenTofu formatting and module validity (with `tofu test`), the Bash syntax and the operator Taskfile. `task test:render STACK=customer1-aws-staging` renders the Helmfile components.
 Passing these checks does not verify cloud APIs or application runtime health.
 
-## Running the Floci lab
-
-For the AWS and Azure startup, deployment, access checks, and shutdown commands, use
-[First run with Floci](getting-started.md#6-start-and-deploy-aws-customer1).
-See [Workflows and readiness](architecture.md#workflows-and-readiness) for the AWS deployment and deletion order.
-
-Customer2 has a separate sequential deployment:
-
-```bash
-task lab:deploy CUSTOMER=customer2
-```
-
-It excludes Nexus/ALB and currently has no destroy workflow (`task e2e CUSTOMER=customer2 KEEP=true`).
-
-## AWS application endpoints
-
-Slot 0 (other slots: their ports, `task lab:env`): Floci UI `http://127.0.0.1:4500`; configured ALB routes serve
-`http://argocd.localhost`, `http://kiali.localhost`, `http://minio.localhost`, and `http://headlamp.localhost`
-(slot N: `:QCM_LAB_ALB_PORT` after the host name).
-Nexus uses a dynamic host port discovered by OpenTofu; do not hardcode 30000.
-Its writable status endpoint returns 200 when ready. MinIO uses persistence.enabled=false;
-data is not expected to survive pod replacement.
-
 ## Nexus readiness details
 
 ### OpenTofu-managed readiness
 
 `task lab:deploy` runs `deploy-staging` of [staging-terraform.yaml](../workflows/customers/customer1/staging-terraform.yaml);
-the order and the readiness check inside the single Nexus apply are in
-[Workflows and readiness](architecture.md#workflows-and-readiness). In real AWS the URL is built from
-`aws_instance.nexus.public_ip` (else `private_ip`) on port 8081, and the OpenTofu runner must reach it.
+the order, the readiness check inside the single Nexus apply and the real AWS case are in
+[Workflows and readiness](architecture.md#workflows-and-readiness).
 
 For local Floci, `data.external.nexus_endpoint` in `components/terraform/aws/nexus/readiness.tf` runs
 `local/lab.sh nexus-endpoint-json` after the VM and HTTP ingress rule are created. The external
@@ -405,8 +481,7 @@ create containers, call Atmos, or send HTTP requests to Nexus. Failure to resolv
 The HTTP data source consumes this URL and performs application readiness retries within the same apply.
 This local integration needs the lab sidecar (`task lab:up`) on the OpenTofu host.
 The script is not called for real AWS, when readiness is disabled, or when an explicit readiness URL is supplied.
-In AWS, the OpenTofu runner must be able to reach the VM address. No URL environment variable or manual script
-invocation is required. Stack validation and workflow dry-runs do not verify a complete deployment.
+No URL environment variable or manual script invocation is required. Stack validation and workflow dry-runs do not verify a complete deployment.
 
 The HTTP provider retries failed connections and retryable HTTP errors up to 120 times, with 10-second delays
 (20 minutes) and a 5-second per-request timeout. A postcondition requires HTTP 200. When the install script
@@ -419,71 +494,3 @@ CLI diagnostics are not parsed as JSON.
 Nexus user-data waits up to 10 minutes for the apt locks, because Floci installs its own packages on the same machine
 at boot; the Nexus download must finish within 14 minutes of the script's start.
 ALB uses the customer1 stack's kubeconfig_path, matching Prepare's output file.
-
-## CI
-
-[ci.yml](../.github/workflows/ci.yml) runs on pull requests and on `main` with the tasks above:
-
-| Job | What it runs |
-|---|---|
-| `image` | Builds the tools image and publishes it to GHCR (`<repository>-tools:<commit>`, `latest` on `main`); a fork or Dependabot pull request has no write token, so it builds `task image:release` instead and passes the image on as an artifact |
-| `validate` | `task doctor`, then `task test` with that image |
-| `deploy` | `task doctor`, then `task e2e` per matrix entry (customer1 AWS, customer2 AWS with `KEEP=true`, customer1 Azure); on failure `task lab:diagnostics` |
-
-`Quality gate` ([lint.yml](../.github/workflows/lint.yml)) runs `task lint` and `task docs:diagrams:check` ([quality gate](quality-gate.md)).
-
-`Bundle` ([bundle.yml](../.github/workflows/bundle.yml)) builds and publishes the offline bundle on a `bundle-*` tag or
-a manual run ([bundle release](vm-installation.md#bundle-from-a-github-release)).
-
-To repeat a failed deploy locally, run `task e2e` with the `vars` of its matrix entry.
-
-## Validation and recovery
-
-```bash
-task test
-task run -- atmos workflow deploy-staging -f customers/customer1/staging-terraform --dry-run
-task run -- atmos workflow destroy-staging -f customers/customer1/staging-terraform --dry-run
-task run -- atmos workflow destroy-services -f customers/customer1/staging-terraform --dry-run
-task run -- atmos workflow destroy-infra -f customers/customer1/staging-terraform --dry-run
-```
-
-Parallel-group dry-run does not execute child workflows; inspect them separately.
-`task test` downloads providers and `task test:render` renders charts; neither applies infrastructure.
-Failures leave already-created resources in place. Do not reuse a plan after state changes.
-The main deployment regenerates plans. To resume application installation from a known step, for example:
-
-```bash
-task run -- atmos workflow deploy-platform -f customers/customer1/staging-terraform --from-step minio
-```
-
-Newer Floci attaches the k3s node to a Docker network of its VPC and manages it; `prepare` then never stops the node.
-Floci also keeps a deleted cluster's k3s data in the volume `floci-aws-[sN-]eks-<cluster>`, and a new cluster with the same
-name reuses it: k3s then fails on the earlier node address (`failed to find interface with specified node ip` in
-`docker logs floci-aws-[sN-]eks-<cluster>`). `task lab:destroy` removes such volumes once no container uses them. A cluster
-that already fails this way needs to be recreated: destroy what does not need its API, remove the volume, deploy again:
-
-```bash
-for c in load-balancer kubernetes network; do task run -- atmos terraform destroy $c -s customer1-aws-staging -auto-approve -refresh=false </dev/null; done
-```
-
-```bash
-docker volume ls -q --filter dangling=true | grep -E '^floci-aws-(s[0-9]+-)?eks-' | xargs -r docker volume rm
-```
-
-For Docker Address already in use, compare `docker network inspect <QCM_LAB_NETWORK>` (`task lab:env`; `aws-local_default` in slot 0) with nodes.json.
-The workflow creates Kubernetes before Nexus, which prevents a new collision but does not repair an existing one.
-Do not delete state or shared Docker networks to bypass the failure.
-For local Floci HTTP 502, check proxy bypass. For slow Nexus startup, inspect
-/var/log/nexus-install.log and /opt/sonatype-work/nexus3/log/nexus.log inside its EC2 container.
-A Helm release that fails with `context deadline exceeded` while its pod is still pulling an image (a slow first
-pull) needs more time, not a fix: raise `helm_timeout` (seconds; default 600, the lab stacks set 1200) in the
-stack's top-level `helmfile.vars` section, or per component in `components.helmfile.<name>.vars`, then resume the
-workflow from that step with `--from-step`.
-A chart download that fails with `Client.Timeout exceeded while awaiting headers` (GitHub release assets sometimes
-answer slowly) is retried: a `prepare` hook of each release (`components/helmfile/warm-chart.sh`, shared through
-`components/helmfile/warm-chart-hook.yaml`) puts the chart into helm's content cache with up to 5 attempts
-(`CHART_WARM_ATTEMPTS`) before helm diff and upgrade, which then read it
-from the cache. The cache is per checkout (`.local-runtime/home/.cache/helm/content`), so the first deploy of a new
-checkout downloads each chart once. Each attempt and its error are printed after `hook[prepare] logs |` (stdout only;
-helmfile drops a hook's stderr). If all attempts fail, the step fails with helm's own error: resume it with
-`--from-step`.
