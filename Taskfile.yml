@@ -252,7 +252,7 @@ tasks:
       - task: test:upgrade-plan-filter
 
   test:stacks:
-    desc: 'Validate the Atmos stacks; every dependencies.components entry names a component of the same stack'
+    desc: 'Validate the Atmos stacks; every dependencies.components entry names a component of the same stack; every terraform component of every stack names an existing components/terraform directory in metadata.component'
     deps: [tools:up]
     vars:
       # A component's own dependencies.components replaces a list set for a whole kind (`terraform.dependencies`,
@@ -326,6 +326,17 @@ tasks:
         known=$({{.X}} {{.KNOWN}} '{{.TEST}}/known.json') || exit 1;
         [ "$known" = '2 1' ] || { echo "test:stacks: the kiali → istio count printed: $known"; exit 1; };
         echo "test:stacks: dependency checks ok"
+      # A component that only a catalog fragment declares (no metadata.component) or that points to a missing directory
+      # passes the schema and fails at plan; the stack list comes from atmos, the directory test is the shell's.
+      - |-
+        {{.X}} bash -c 'set -eo pipefail
+        list=$(atmos describe stacks --format json | jq -r -f taskfiles/stack-components.jq)
+        test -n "$list" || { echo "test:stacks: no terraform components found" >&2; exit 1; }
+        bad=$(while IFS=$(printf "\t") read -r stack name comp; do
+        if [ -z "$comp" ]; then echo "test:stacks: $stack: component $name has no metadata.component";
+        elif [ ! -d "components/terraform/$comp" ]; then echo "test:stacks: $stack: component $name uses metadata.component $comp, but components/terraform/$comp does not exist"; fi
+        done <<< "$list")
+        test -z "$bad" || { echo "$bad" >&2; exit 1; }'
 
   test:modules:
     desc: 'OpenTofu fmt, then init (no backend), validate and `tofu test` per module in components/terraform, child modules included'
