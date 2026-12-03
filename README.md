@@ -35,6 +35,7 @@ task docs:diagrams                # regenerate docs/diagrams (manual; docs:diagr
 1. [First run with Floci](docs/getting-started.md): install, `task test`, the local AWS or Azure lab.
 1. [Local development](docs/local-development.md): lab tasks, parallel labs, image cache, CI, recovery.
 1. [AI-assisted development](docs/ai-assisted-development.md): how one contributing team works with parallel AI sessions.
+1. [Windows laptop (WSL 2)](docs/windows-wsl.md): WSL, Docker, checkout, VPN and proxy on a Windows laptop.
 1. [Quality gate and cost-allocation tags](docs/quality-gate.md): `task lint`, accepted findings, FinOps tags.
 1. [VM installation](docs/vm-installation.md): Kubemarine, the offline bundle and its GitHub release.
 1. [Managed cloud preparation](docs/deployment.md): real Azure and Google Cloud accounts.
