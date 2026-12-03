@@ -23,18 +23,25 @@ resource "azurerm_lb_backend_address_pool" "main" {
   name            = "backends"
   loadbalancer_id = azurerm_lb.main.id
 }
+# The pool, the probe, the rule and the pool addresses all change the one load balancer: the provider writes a probe or
+# a rule as part of the whole load balancer, pools included. Two such writes at once can overwrite each other (the
+# local Azure emulator then broke the provider with "Plugin did not respond"), so depends_on runs them one at a time.
 resource "azurerm_lb_backend_address_pool_address" "main" {
   for_each                = var.backend_addresses
   name                    = each.key
   backend_address_pool_id = azurerm_lb_backend_address_pool.main.id
   virtual_network_id      = var.vpc_id
   ip_address              = each.value
+
+  depends_on = [azurerm_lb_rule.main]
 }
 resource "azurerm_lb_probe" "main" {
   name            = "tcp"
   loadbalancer_id = azurerm_lb.main.id
   protocol        = "Tcp"
   port            = var.backend_port
+
+  depends_on = [azurerm_lb_backend_address_pool.main]
 }
 resource "azurerm_lb_rule" "main" {
   name                           = "tcp"
