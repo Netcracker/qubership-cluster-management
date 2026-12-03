@@ -16,6 +16,13 @@ workflow (`.github/workflows/lint.yml`).
 | `lint:yamllint` | Syntax, duplicate keys, indentation of stacks, workflows and CI files (`*.gotmpl` is not plain YAML and is skipped); line length over 160 is a warning only | `.yamllint.yaml` |
 | `lint:pull` | Not part of `task lint`: pulls the three images into the local Docker (see Offline) | `compose.lint.yml` |
 
+**Data-disk step.** `task test:vm-disks` checks [bundle/vm-disks.sh](../bundle/vm-disks.sh) on loop devices in a
+privileged Ubuntu container: blank disks are formatted and mounted, a re-run changes nothing, and every refusal
+(foreign file system, partition table, mounted disk, non-empty path, conflicting `/etc/fstab` line) formats nothing.
+It is **not part of `task test`**: it needs a privileged Docker and attaches loop devices of the host kernel, while
+`task test` must stay safe on any checkout and in CI. Run it on a Docker host you control after a change to the
+script; a container killed with SIGKILL leaves loop devices attached (`losetup -a | grep qcm-`, then `losetup -d`).
+
 **Severity.** HIGH and CRITICAL fail the gate. MEDIUM and LOW are **not reported at all**; `trivy config --severity
 MEDIUM <module>` lists them. Raising the gate to MEDIUM is a separate change.
 

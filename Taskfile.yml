@@ -35,6 +35,8 @@ vars:
   # Small helper containers (cache warm-up, lab:release, local/lab-env.sh gets it as QCM_ALPINE_IMAGE). Keep the
   # digest of local/lab/Dockerfile, which Dependabot updates.
   ALPINE_IMAGE: alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+  # The base of the tools image (Dockerfile); test:vm-disks runs the node script on it.
+  UBUNTU_IMAGE: ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8
   # The tools container image: the local dev build by default; CI passes the image it built or published, which is not rebuilt.
   IMAGE: '{{.QCM_TOOLS_IMAGE | default .DEV_IMAGE}}'
   # One tools container (and Compose project) per checkout: a second checkout or worktree gets its own.
@@ -404,6 +406,13 @@ tasks:
         grep -qF '| `job-wait` | `dependencies.components` | `nginx` (terraform component) |' '{{.COPY}}/{{.DEP_MODULE}}/README.md' &&
         grep -qF '| every instance | `vars.kubeconfig_path` | the Kubernetes cluster of the stack' '{{.COPY}}/{{.DEP_MODULE}}/README.md' ||
         { echo "test:docs: the generated table misses the catalog dependency or the cluster row"; exit 1; }; echo "test:docs: ok"
+
+  test:vm-disks:
+    desc: 'bundle/vm-disks.sh on loop devices in a throwaway privileged container: format, re-run, and every refusal'
+    cmds:
+      - >-
+        docker run --rm --privileged -v {{printf "%s/bundle:/bundle:ro" .ROOT_DIR | shellQuote}} {{.UBUNTU_IMAGE}}
+        bash /bundle/vm-disks-test.sh
 
   test:render:
     desc: 'Render the Helmfile components of STACK (default {{.STACK}}) without applying them'

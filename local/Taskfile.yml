@@ -144,6 +144,21 @@ tasks:
     cmds:
       - bash local/lab.sh nexus-load {{.STACK}}
 
+  vms:disks:
+    desc: 'Before kubemarine: format and mount the data disks of the nodes of STACK (etcd, containerd) through the jump host'
+    dir: '{{.REPO}}'
+    requires: {vars: [STACK]}
+    # VM_DISKS_REUSE=1 mounts a disk labelled qcm-data that holds data of an earlier install (docs/vm-installation.md).
+    env:
+      VM_DISKS_REUSE: '{{.VM_DISKS_REUSE | default ""}}'
+    preconditions:
+      - sh: '{{if regexMatch "^[a-z0-9]+(-[a-z0-9]+)*$" .STACK}}true{{else}}false{{end}}'
+        msg: 'Invalid stack name: {{.STACK}}'
+      - sh: test -z {{.VM_DISKS_REUSE | default "" | shellQuote}} || test {{.VM_DISKS_REUSE | default "" | shellQuote}} = 1
+        msg: 'VM_DISKS_REUSE must be empty or 1'
+    cmds:
+      - bash local/lab.sh vm-disks {{.STACK | shellQuote}}
+
   prepare-vms:
     desc: 'After kubemarine: kubeconfig from the first control plane of STACK, its API reached through the tunnel'
     dir: '{{.REPO}}'
