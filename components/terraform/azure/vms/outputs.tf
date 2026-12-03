@@ -10,3 +10,19 @@ output "vms" {
     }
   ]
 }
+
+output "disks" {
+  description = "Data disks per VM, sorted by slot: disk name, slot, `mount_path` and the stable guest device path"
+  value = {
+    for name, disks in local.vm_data_disks : name => flatten([
+      for s in range(11) : [
+        for k, d in disks : {
+          key        = k
+          slot       = d.slot
+          mount_path = d.mount_path
+          device     = "/dev/disk/azure/scsi1/lun${d.slot}"
+        } if d.slot == s
+      ]
+    ])
+  }
+}
