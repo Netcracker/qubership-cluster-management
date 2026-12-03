@@ -37,8 +37,8 @@ task docs:diagrams                # regenerate docs/diagrams (manual; docs:diagr
 1. [Tools image](docs/tools-image.md): the tools in the image, their versions, and how to add or bump one.
 1. [AI-assisted development](docs/ai-assisted-development.md): how one contributing team works with parallel AI sessions.
 1. [Windows laptop (WSL 2)](docs/windows-wsl.md): WSL, Docker, checkout, VPN and proxy on a Windows laptop.
-1. [Quality gate and cost-allocation tags](docs/quality-gate.md): `task lint`, accepted findings, FinOps tags.
+1. [Quality gate](docs/quality-gate.md): `task lint`, its scanners and accepted findings.
 1. [VM installation](docs/vm-installation.md): Kubemarine, the offline bundle and its GitHub release.
-1. [Managed cloud preparation](docs/deployment.md): real Azure and Google Cloud accounts.
+1. [Deploy to real cloud accounts](docs/deployment.md): Azure and Google Cloud accounts, API access, cost-allocation tags.
 1. [Upgrading](docs/upgrading.md): what to do on an existing checkout or stack after a change.
 1. [Architecture](docs/architecture.md) and its [diagrams](docs/diagrams/README.md): layout, imports, workflows, values.

@@ -7,14 +7,14 @@ first.
 
 - Cloud resources carry new cost-allocation tags (`tenant`, `stage`, `environment`, `cloud`, `managed-by`) instead of
   `Environment` and `ManagedBy = "terraform"` (GCP: `managed_by`): the next apply retags existing resources in place,
-  so update cost reports and policies keyed on the old tags ([quality gate and cost tags](quality-gate.md#cost-allocation-tags)).
+  so update cost reports and policies keyed on the old tags ([cost-allocation tags](deployment.md#cost-allocation-tags)).
 
 ## The Kubernetes API is closed by default
 
 - The Kubernetes API is closed by default: `aws/kubernetes` has no public endpoint unless `public_access_cidrs` lists
   CIDRs, and `azure/kubernetes` requires `api_server_authorized_ip_ranges`. An existing stack that other machines reach
   must set them before the next apply, or that apply removes the public EKS endpoint
-  ([API access and HTTPS](quality-gate.md#kubernetes-api-access-and-https)).
+  ([API access and HTTPS](deployment.md#kubernetes-api-access-and-https)).
 
 ## The next apply recreates the Nexus and Kubernetes VM instances
 

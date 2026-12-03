@@ -430,4 +430,4 @@ task run -- atmos validate stacks
 task run -- atmos describe component network -s customer1-aws-staging --process-functions=false
 ```
 
-Review the OpenTofu plan before applying. See [Azure/GCP preparation](deployment.md) for cloud templates.
+Review the OpenTofu plan before applying. See [Deploy to real cloud accounts](deployment.md) for cloud templates.
