@@ -30,11 +30,8 @@ and `lab:stop` does not destroy. Choose AWS or Azure for your first run; startin
 
 On Linux, install [Docker Engine](https://docs.docker.com/engine/install/) with the Compose plugin. On Windows, run
 everything below in WSL 2, with Docker Engine installed inside the WSL distribution; see
-[Windows laptop (WSL 2)](windows-wsl.md) for WSL memory, the checkout location, VPN and proxy.
-[Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) with the WSL 2 backend and WSL
-integration for your distribution works as well; it needs
-Settings → Resources → Network → **Enable host networking**: the tools container uses the host network to reach
-Floci and the Kubernetes APIs. Its built-in Kubernetes is not needed: Floci creates k3s itself.
+[Windows laptop (WSL 2)](windows-wsl.md) for WSL memory, the checkout location, VPN and proxy, and the settings
+Docker Desktop needs if you use it instead.
 Allow enough RAM and disk for Kubernetes, applications, and AWS Nexus; Docker's minimum requirements alone are not a
 tested lab sizing guarantee.
 
@@ -86,9 +83,8 @@ All remaining commands assume this shell in the repository root. For AWS, create
 
 Review region and DNS servers; ports, network and addresses come from the lab environment that `task lab:up`
 leases for the checkout (`.local-runtime/lab.env`, `task lab:env`). The first lab on a host normally takes slot 0 and
-creates the Docker subnet 172.18.0.0/16. If a VPN, kind or another network already uses that subnet, `lab:up` prints
-"Slot 0 skipped" and leases slot 1 instead; to keep slot 0, run the first `task lab:up LAB_NET_PREFIX=172.28` (the
-network keeps those octets afterwards). Other slots use 10.99.N.0/24, with no override.
+creates the Docker subnet 172.18.0.0/16; when that subnet is in use, it takes the next slot. Slots, their ports and
+how to keep slot 0: [Parallel lab environments](local-development.md#parallel-lab-environments).
 
 ## 4. Network access, proxies, and providers
 
@@ -199,10 +195,8 @@ task lab:check
 ```
 
 Expected: Ready node, ready application pods, deployed Helm releases. A completed MinIO bucket Job is normal.
-Open http://localhost:4500 for Floci UI and http://argocd.localhost, http://kiali.localhost,
-http://minio.localhost, http://headlamp.localhost for applications (slot 0; another slot adds its ports, `task lab:env`:
-UI on QCM_LAB_UI_PORT, applications on http://argocd.localhost:QCM_LAB_ALB_PORT). Nexus uses the dynamically published host port
-discovered inside OpenTofu; see the local development readiness section. Application login/token requirements still apply.
+The Floci UI and application URLs: [AWS application endpoints](local-development.md#aws-application-endpoints).
+Application login/token requirements still apply.
 
 customer2 has its own workflow: `task lab:deploy CUSTOMER=customer2`.
 
@@ -288,11 +282,11 @@ after the destroy: it also removes the persisted Floci data (`local/floci-data`,
 | Docker unavailable / wrong engine | Start Docker; on Windows, Docker Engine inside this WSL distribution (`sudo systemctl start docker`) or Docker Desktop with WSL integration for it |
 | Tools container cannot reach localhost:4566 | Docker Desktop: enable host networking |
 | settings.json missing | Copy the example before `lab:up` |
-| Slot 0 skipped: subnet 172.18.0.0 is in use | Not an error: `lab:up` leased the next free slot. To keep slot 0 despite the other network, run the first `task lab:up LAB_NET_PREFIX=172.28`. A slot N whose 10.99.N.0/24 is taken is skipped the same way |
+| Slot 0 skipped: subnet 172.18.0.0 is in use | Not an error: `lab:up` leased the next free slot; to keep slot 0, see [Parallel lab environments](local-development.md#parallel-lab-environments) |
 | tofu init HTTP 403 | Review region/access restrictions, proxy, and mirror; retries alone do not fix denial |
 | Local API 502 / proxy errors for localhost | Keep local endpoints in NO_PROXY; check HTTPS_PROXY in the shell |
 | TLS errors | Review trusted certificates and corporate proxy CA; do not disable TLS verification as the default fix |
-| Port already allocated | Inspect containers/processes: slot 0 uses 80/4500/4566, Azure API 4577, sidecars 4590/4591, EKS 6500–6599, AKS 6600–6699, EC2 SSH 2200–2299, EC2 security-group ports 30000–30999; other checkouts use their slot's ports (`task lab:env`, `task lab:list`, [parallel lab environments](local-development.md#parallel-lab-environments)) |
+| Port already allocated | Inspect containers/processes; the ports of each slot are in the [slot table](local-development.md#parallel-lab-environments), and `task lab:env` prints this checkout's |
 | Docker Address already in use | Inspect networks; see recovery notes. Do not delete shared networks/state |
 | Kubeconfig missing | Deploy/access preparation creates it; `lab:up` alone does not |
 | Azure LB IP does not open UI | Expected emulator limitation; use port forwarding |
