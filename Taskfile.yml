@@ -417,7 +417,7 @@ tasks:
 
   test:upgrade-plan-filter:
     # Fixtures in taskfiles/testdata/upgrade-plan.
-    desc: 'taskfiles/upgrade-plan.jq passes a plan without deletions and fails on a delete, replace, forget and on input that is not a plan'
+    desc: 'taskfiles/upgrade-plan.jq passes a plan without deletions and fails on a delete, replace, forget and on input that is not a plan; strict mode also fails on create, update and a changed output'
     deps: [tools:up]
     vars:
       DIR: taskfiles/testdata/upgrade-plan
@@ -427,6 +427,16 @@ tasks:
         cmd: >-
           {{.X}} jq -r -f taskfiles/upgrade-plan.jq {{.DIR}}/{{.ITEM}}.json >/dev/null
           || { rc=$?; echo "test:upgrade-plan-filter: {{.ITEM}}.json must pass, exit code $rc"; exit 1; }
+      # Non-strict ignores output changes and passes create and update.
+      - for: [ok, update, create, output-new, output-changed]
+        cmd: >-
+          {{.X}} jq -r -f taskfiles/upgrade-plan.jq --argjson strict false {{.DIR}}/{{.ITEM}}.json >/dev/null
+          || { rc=$?; echo "test:upgrade-plan-filter: {{.ITEM}}.json must pass (strict false), exit code $rc"; exit 1; }
+      # Strict passes only no-op resources; a new output is allowed.
+      - for: [data-delete, empty, output-new]
+        cmd: >-
+          {{.X}} jq -r -f taskfiles/upgrade-plan.jq --argjson strict true {{.DIR}}/{{.ITEM}}.json >/dev/null
+          || { rc=$?; echo "test:upgrade-plan-filter: {{.ITEM}}.json must pass (strict true), exit code $rc"; exit 1; }
       # Must exit exactly 1 and name the offending address (or the validation message) on stderr; item is fixture=expected text.
       - for:
           - 'replace=would delete or replace:'
@@ -445,13 +455,33 @@ tasks:
           err=$({{.X}} jq -r -f taskfiles/upgrade-plan.jq {{.DIR}}/"$name".json 2>&1 >/dev/null) || rc=$?
           [ "$rc" -eq 1 ] || { echo "test:upgrade-plan-filter: $name.json must exit 1, exit code $rc: $err"; exit 1; }
           printf '%s' "$err" | grep -qF -- "$want" || { echo "test:upgrade-plan-filter: $name.json: stderr lacks '$want': $err"; exit 1; }
+      # Strict mode: same item format.
+      - for:
+          - 'update=upgrade plan would create or update (strict):'
+          - 'update=aws_instance.b: update'
+          - 'create=upgrade plan would create or update (strict):'
+          - 'create=aws_instance.c: create'
+          - 'ok=upgrade plan would create or update (strict):'
+          - 'output-changed=upgrade plan would change outputs (strict):'
+          - 'output-changed=new_out: update'
+          - 'delete=aws_ebs_volume.d: delete'
+        cmd: |
+          item='{{.ITEM}}'; name="${item%%=*}"; want="${item#*=}"
+          rc=0
+          err=$({{.X}} jq -r -f taskfiles/upgrade-plan.jq --argjson strict true {{.DIR}}/"$name".json 2>&1 >/dev/null) || rc=$?
+          [ "$rc" -eq 1 ] || { echo "test:upgrade-plan-filter: $name.json must exit 1 (strict true), exit code $rc: $err"; exit 1; }
+          printf '%s' "$err" | grep -qF -- "$want" || { echo "test:upgrade-plan-filter: $name.json (strict true): stderr lacks '$want': $err"; exit 1; }
 
   test:upgrade-plan:
-    desc: 'Plan COMPONENT of an applied STACK (default {{.STACK}}) with the current code; fails on a delete, replace or forget'
+    desc: 'Plan COMPONENT of an applied STACK (default {{.STACK}}) with the current code; fails on a delete, replace or forget; STRICT=true also fails on create, update and a changed output'
     requires:
       vars: [COMPONENT]
+    vars:
+      STRICT: '{{.STRICT | default "false"}}'
     deps: [tools:up]
     preconditions:
+      - sh: '{{if regexMatch "^(true|false)$" .STRICT}}true{{else}}false{{end}}'
+        msg: 'Invalid STRICT (true or false): {{.STRICT}}'
       - sh: '{{if regexMatch "^[a-z0-9]+(-[a-z0-9]+)*$" .STACK}}true{{else}}false{{end}}'
         msg: 'Invalid stack name: {{.STACK}}'
       - sh: '{{if regexMatch "^[a-z0-9]+(-[a-z0-9]+)*$" .COMPONENT}}true{{else}}false{{end}}'
@@ -460,7 +490,7 @@ tasks:
       # Not part of `task test` (needs an applied stack and cloud access). Runs the operator task upgrade-plan
       # (local/Taskfile.yml); the tools container gets only the TOOLS_ENV variables, for stack secrets see
       # docs/quality-gate.md.
-      - '{{.X}} task -d local upgrade-plan STACK={{.STACK | shellQuote}} COMPONENT={{.COMPONENT | shellQuote}}'
+      - '{{.X}} task -d local upgrade-plan STACK={{.STACK | shellQuote}} COMPONENT={{.COMPONENT | shellQuote}} STRICT={{.STRICT}}'
 
   test:render:
     desc: 'Render the Helmfile components of STACK (default {{.STACK}}) without applying them'

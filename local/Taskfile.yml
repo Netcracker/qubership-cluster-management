@@ -113,7 +113,7 @@ tasks:
   # --- Checks against an applied stack ------------------------------------------------------------------------
 
   upgrade-plan:
-    desc: 'Plan COMPONENT of an applied STACK with the current code; fails if the plan deletes, replaces or forgets anything'
+    desc: 'Plan COMPONENT of an applied STACK with the current code; fails if the plan deletes, replaces or forgets anything (STRICT=true: also on create, update, changed output)'
     dir: '{{.REPO}}'
     requires: {vars: [STACK, COMPONENT]}
     vars:
@@ -121,7 +121,10 @@ tasks:
       PLANDIR: '{{.REPO}}/.local-runtime/upgrade-plan'
       PLANFILE: '{{.PLANDIR}}/{{.STACK}}-{{.COMPONENT}}.tfplan'
       PLANJSON: '{{.PLANFILE}}.json'
+      STRICT: '{{.STRICT | default "false"}}'
     preconditions:
+      - sh: '{{if regexMatch "^(true|false)$" .STRICT}}true{{else}}false{{end}}'
+        msg: 'Invalid STRICT (true or false): {{.STRICT}}'
       # regexMatch checks the whole value; `echo | grep` would pass a value with one good line among several.
       - sh: '{{if regexMatch "^[a-z0-9]+(-[a-z0-9]+)*$" .STACK}}true{{else}}false{{end}}'
         msg: 'Invalid stack name: {{.STACK}}'
@@ -141,7 +144,7 @@ tasks:
       - >-
         atmos terraform show {{.COMPONENT | shellQuote}} -s {{.STACK | shellQuote}}
         --skip-init -json {{.PLANFILE | shellQuote}} > {{.PLANJSON | shellQuote}}
-      - jq -e -r -f taskfiles/upgrade-plan.jq {{.PLANJSON | shellQuote}}
+      - jq -e -r -f taskfiles/upgrade-plan.jq --argjson strict {{.STRICT}} {{.PLANJSON | shellQuote}}
 
   # --- VM installation (docs/vm-installation.md); the SSH steps run under secrets:exec ------------------------
 
