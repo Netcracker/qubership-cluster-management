@@ -272,7 +272,7 @@ cmd_check() {
 # detached from their networks), what Floci started and outlived Compose (the ECR registry...), the network lease and
 # lab.env. Only for a slot this checkout holds; a stale lab.env of a slot another checkout holds is just removed.
 cmd_release() {
-    local slot net n ids f; slot=$(saved_slot)
+    local slot net n ids f nodes=; slot=$(saved_slot)
     [[ -n $slot ]] || { echo 'This checkout holds no lab environment.'; return; }
     net=$(network_of "$slot")
     docker network inspect "$net" >/dev/null 2>&1 && ! owns "$slot" && {
@@ -287,17 +287,26 @@ cmd_release() {
     for n in "$net" "$(project_of "$slot")-azure_default"; do
         docker network inspect "$n" >/dev/null 2>&1 || continue
         ids=$(docker ps -aq --filter "network=$n" --filter label=io.floci)
+        [[ -n $ids ]] || continue
+        # The k3s data volumes of slot 0 (floci-aws-eks-<cluster>: no namespace, no label), by the exact names its own
+        # nodes on this lab network mount.
+        # shellcheck disable=SC2086
+        nodes+=" $(docker inspect -f '{{range .Mounts}}{{.Name}} {{end}}' $ids | tr ' ' '\n' | grep -E '^floci-aws-eks-' || true)"
         # -v: a k3s node has anonymous volumes (VOLUME of its image) that nothing could attribute to a slot later.
         # shellcheck disable=SC2086
-        [[ -z $ids ]] || docker rm -f -v $ids >/dev/null
+        docker rm -f -v $ids >/dev/null
     done
+    # A volume that is still in use (another container mounts it) stays.
+    for n in $nodes; do docker volume rm "$n" >/dev/null 2>&1 || true; done
     docker network rm "$(project_of "$slot")-azure_default" >/dev/null 2>&1 || true
     # The tools container of this checkout (task tools:up starts it again): it would outlive a removed checkout.
     ids=$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$ROOT" --filter label=com.docker.compose.service=tools)
     # shellcheck disable=SC2086
     [[ -z $ids ]] || docker rm -f $ids >/dev/null
     # What Floci made for this slot (namespace sN: containers, VPC networks floci-aws-sN-vpc-*, ECR registry data, EC2
-    # volume store...): a later owner of the slot starts empty. Slot 0 has no namespace, and its objects stay.
+    # volume store...): a later owner of the slot starts empty. Slot 0 has no namespace, so nothing tells its other
+    # objects (VPC networks, EC2 volume store, registry) from ones of an older lab; they stay. Its k3s data volumes are
+    # removed above, by the names its nodes mounted.
     if ((slot > 0)); then
         ids=$(docker ps -aq --filter "label=floci_namespace=s$slot")
         # shellcheck disable=SC2086
