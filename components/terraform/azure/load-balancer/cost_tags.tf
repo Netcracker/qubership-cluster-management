@@ -1,4 +1,4 @@
-# FinOps cost-allocation tags (docs/quality-gate.md): every cloud resource of the stack carries them.
+# FinOps cost-allocation tags (docs/deployment.md#cost-allocation-tags): every cloud resource of the stack carries them.
 # AWS applies them through the provider's default_tags, GCP through default_labels, Azure through `tags` on each
 # resource. The same file is in every cloud module; keep the copies identical.
 # Keys and values follow the strictest provider (GCP labels), so one stack tags the same way on every cloud.
