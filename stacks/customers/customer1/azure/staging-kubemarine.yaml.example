@@ -3,6 +3,7 @@ import:
   - catalog/azure/network
   - catalog/azure/backup
   - catalog/kubemarine/azure-vms
+  - catalog/kubemarine/azure-vms-data-disks
   - catalog/kubemarine/install
   - catalog/kubemarine/offline
   - catalog/helmfile/argocd

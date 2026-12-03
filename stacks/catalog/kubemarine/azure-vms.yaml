@@ -45,9 +45,18 @@ components:
         ports: [22, 80, 443, 6443]
         allowed_cidrs: [!terraform.state network vpc_cidr]
         vms:
-          control-plane-1: { roles: [control-plane], instance_type: Standard_D4s_v5, subnet: kubernetes }
-          control-plane-2: { roles: [control-plane], instance_type: Standard_D4s_v5, subnet: kubernetes }
-          control-plane-3: { roles: [control-plane], instance_type: Standard_D4s_v5, subnet: kubernetes }
+          control-plane-1:
+            roles: [control-plane]
+            instance_type: Standard_D4s_v5
+            subnet: kubernetes
+          control-plane-2:
+            roles: [control-plane]
+            instance_type: Standard_D4s_v5
+            subnet: kubernetes
+          control-plane-3:
+            roles: [control-plane]
+            instance_type: Standard_D4s_v5
+            subnet: kubernetes
           worker-1: { roles: [worker], instance_type: Standard_D4s_v5, subnet: kubernetes }
           worker-2: { roles: [worker], instance_type: Standard_D4s_v5, subnet: kubernetes }
     kubemarine:
