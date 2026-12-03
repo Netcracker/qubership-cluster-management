@@ -185,17 +185,31 @@ leases_counted() {
     done
 }
 
+# Memory of the Docker host in MiB and where it comes from: MemTotal, or the memory.max of the host's root cgroup when
+# that is lower (a VM whose limit is set by cgroup, such as an OrbStack machine limit; "max" means none). Read in a
+# container that sees the host's cgroup namespace (same image as docker_gid).
+mem_total() {
+    local total limit
+    total=$(($(docker info -f '{{.MemTotal}}') / 1048576))
+    limit=$(docker run --rm --cgroupns host "$QCM_ALPINE_IMAGE" cat /sys/fs/cgroup/memory.max 2>/dev/null || true)
+    if [[ $limit =~ ^[0-9]+$ ]] && ((limit / 1048576 < total)); then
+        echo "$((limit / 1048576)) cgroup memory.max"
+    else
+        echo "$total MemTotal"
+    fi
+}
+
 # Admission of a new lab on a shared Docker host: waits (up to QCM_LAB_ADMIT_WAIT seconds, default 1800) until the
 # budgets of the other labs (leases_counted) plus its own (QCM_LAB_MEM_MIB) fit the host memory less
 # QCM_LAB_MEM_RESERVE_MIB (default 8192 as LAB_MEM_RESERVE_MIB in Taskfile.yml: ~3.3 GB base plus a 5 GB floor;
-# QCM_LAB_MEM_CAPACITY_MIB sets the capacity directly), and the host has QCM_LAB_MEM_MIB available now (other
+# QCM_LAB_MEM_CAPACITY_MIB sets the capacity directly; host memory: mem_total), and the host has QCM_LAB_MEM_MIB available now (other
 # workloads of the host). Leases are served in the order they were taken, so
 # parallel lab:up calls queue instead of all starting and running out of memory together. Budgets are peaks: a lab
 # grows to its peak only during the deployment, which is why free memory at the start says little.
 # A lab of this checkout that already runs, and QCM_LAB_MEM_MIB=0, skip the check.
 cmd_admit() {
     local slot budget=${QCM_LAB_MEM_MIB:-0} wait=${QCM_LAB_ADMIT_WAIT:-1800} reserve=${QCM_LAB_MEM_RESERVE_MIB:-8192}
-    local default=${QCM_LAB_MEM_DEFAULT_MIB:-5120} cap mine earlier sum avail said=
+    local default=${QCM_LAB_MEM_DEFAULT_MIB:-5120} cap mine earlier sum avail said= total
     [[ $budget =~ ^[0-9]+$ && $wait =~ ^[0-9]+$ && $reserve =~ ^[0-9]+$ ]] ||
         die "QCM_LAB_MEM_MIB, QCM_LAB_ADMIT_WAIT and QCM_LAB_MEM_RESERVE_MIB must be numbers."
     ((budget > 0)) || return 0
@@ -203,7 +217,13 @@ cmd_admit() {
     slot=$(saved_slot)
     [[ -n $slot ]] || die "This checkout has no lab environment yet ($FILE): run task lab:up first."
     running "$slot" && return 0
-    cap=${QCM_LAB_MEM_CAPACITY_MIB:-$(($(docker info -f '{{.MemTotal}}') / 1048576 - reserve))}
+    if [[ -n ${QCM_LAB_MEM_CAPACITY_MIB:-} ]]; then
+        cap=$QCM_LAB_MEM_CAPACITY_MIB
+    else
+        total=$(mem_total)
+        cap=$((${total%% *} - reserve))
+        echo "Lab memory: host ${total%% *} MiB (${total#* }) less the reserve ${reserve} MiB = capacity ${cap} MiB." >&2
+    fi
     mine=$(sortable_time "$(docker network inspect -f '{{.Created}}' "$(network_of "$slot")")")
     SECONDS=0
     while :; do
