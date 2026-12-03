@@ -109,7 +109,7 @@ jobs:
           - stack: customer1-aws-staging
             vars: CLOUD=aws CUSTOMER=customer1
           - stack: customer2-aws-staging
-            vars: CLOUD=aws CUSTOMER=customer2 KEEP=true
+            vars: CLOUD=aws CUSTOMER=customer2
           - stack: customer1-azure-staging
             vars: CLOUD=azure CUSTOMER=customer1
     name: deploy (${{ matrix.stack }})

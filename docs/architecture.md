@@ -149,8 +149,9 @@ customers/customer1/aws/staging.yaml
 Maps merge by key; lists are replaced as a whole. The final stack overrides imported values.
 Customer2 imports network, kubernetes, and five Helmfile components, without Nexus or ALB.
 It has separate CIDRs, workspaces, and kubeconfig. Its deployment is sequential; its applies have no `-auto-approve`,
-so `task lab:deploy` approves them and a direct `atmos workflow` run asks. No customer2 destroy workflow is defined yet
-(`task e2e CUSTOMER=customer2 KEEP=true`).
+so `task lab:deploy` approves them and a direct `atmos workflow` run asks. Its `destroy-staging` removes the Helm
+releases in the reverse order, then Kubernetes and the network; its destroy steps pass `-auto-approve`, so a direct run
+does not ask.
 
 ### Inheritance versus execution dependencies
 
