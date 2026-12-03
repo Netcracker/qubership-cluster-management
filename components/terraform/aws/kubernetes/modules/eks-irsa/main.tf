@@ -4,21 +4,40 @@ locals {
   issuer = replace(var.oidc_issuer_url, "https://", "")
 }
 
+# The provider of an existing cluster belongs to its owner: it is read by the issuer URL, not created.
+data "aws_iam_openid_connect_provider" "existing" {
+  count = var.existing_oidc_provider ? 1 : 0
+
+  url = var.oidc_issuer_url
+}
+
 resource "aws_iam_openid_connect_provider" "this" {
+  count = var.existing_oidc_provider ? 0 : 1
+
   url            = var.oidc_issuer_url
   client_id_list = ["sts.amazonaws.com"]
   tags           = var.tags
 }
 
+moved {
+  from = aws_iam_openid_connect_provider.this
+  to   = aws_iam_openid_connect_provider.this[0]
+}
+
+locals {
+  oidc_provider_arn = var.existing_oidc_provider ? data.aws_iam_openid_connect_provider.existing[0].arn : aws_iam_openid_connect_provider.this[0].arn
+}
+
 resource "aws_iam_role" "this" {
   for_each = var.roles
 
-  name = "${var.cluster_name}-${each.key}"
+  name                 = "${var.cluster_name}-${each.key}"
+  permissions_boundary = var.permissions_boundary
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
       Effect    = "Allow"
-      Principal = { Federated = aws_iam_openid_connect_provider.this.arn }
+      Principal = { Federated = local.oidc_provider_arn }
       Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = {
         StringEquals = {

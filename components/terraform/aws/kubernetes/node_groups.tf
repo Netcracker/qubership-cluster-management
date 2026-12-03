@@ -27,10 +27,16 @@ locals {
   }
 }
 
-resource "aws_iam_role" "nodes" {
-  count = length(var.node_groups) > 0 ? 1 : 0
+locals {
+  create_node_role = length(var.node_groups) > 0 && var.node_role_arn == null
+  node_role_arn    = var.node_role_arn != null ? var.node_role_arn : try(aws_iam_role.nodes[0].arn, null)
+}
 
-  name = "${var.environment}-eks-nodes"
+resource "aws_iam_role" "nodes" {
+  count = local.create_node_role ? 1 : 0
+
+  name                 = "${var.environment}-eks-nodes"
+  permissions_boundary = var.irsa_permissions_boundary
   assume_role_policy = jsonencode({
     Version   = "2012-10-17"
     Statement = [{ Effect = "Allow", Principal = { Service = "ec2.amazonaws.com" }, Action = "sts:AssumeRole" }]
@@ -38,7 +44,7 @@ resource "aws_iam_role" "nodes" {
 }
 
 resource "aws_iam_role_policy_attachment" "nodes" {
-  for_each = length(var.node_groups) > 0 ? toset([
+  for_each = local.create_node_role ? toset([
     "arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy",
     "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy",
     "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly",
@@ -52,16 +58,19 @@ module "node_groups" {
   source   = "./modules/eks-node-group"
   for_each = local.node_groups
 
-  cluster_name             = aws_eks_cluster.main.name
-  cluster_version          = aws_eks_cluster.main.version
-  cluster_endpoint         = aws_eks_cluster.main.endpoint
-  cluster_auth_b64         = aws_eks_cluster.main.certificate_authority[0].data
-  service_cidr             = try(aws_eks_cluster.main.kubernetes_network_config[0].service_ipv4_cidr, var.service_cidr)
+  cluster_name             = local.cluster.name
+  cluster_version          = local.cluster.version
+  cluster_endpoint         = local.cluster.endpoint
+  cluster_auth_b64         = local.cluster.ca_data
+  service_cidr             = local.cluster.service_cidr
   aws_region               = var.region
-  vpc_id                   = aws_eks_cluster.main.vpc_config[0].vpc_id
+  vpc_id                   = local.cluster.vpc_id
   subnet_ids               = length(each.value.subnets) > 0 ? [for s in each.value.subnets : var.subnet_ids[s]] : values(var.subnet_ids)
-  worker_security_group_id = aws_eks_cluster.main.vpc_config[0].cluster_security_group_id
-  iam_role_arn             = aws_iam_role.nodes[0].arn
+  worker_security_group_id = local.cluster.security_group_id
+  iam_role_arn             = local.node_role_arn
+
+  additional_security_group_ids = var.node_security_group_ids
+  kms_key_id                    = var.kms_key_id
 
   node_group_name               = "${var.environment}-${each.key}"
   ami_type                      = each.value.ami_type
