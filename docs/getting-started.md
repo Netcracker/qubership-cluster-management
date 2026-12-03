@@ -70,7 +70,7 @@ The Dockerfile pins the versions; a version change also needs the new `<TOOL>_SH
 or the build fails. The first task that needs the tools builds the image, and a Dockerfile change rebuilds it.
 To add a tool or bump a version: [Extending the tools image](local-development.md#extending-the-tools-image).
 OpenTofu replaced Terraform in the image; for existing state see
-[upgrading an existing checkout](../README.md#upgrading-an-existing-checkout).
+[Upgrading](upgrading.md#opentofu-replaces-terraform).
 
 ### GitHub CLI sign-in
 
