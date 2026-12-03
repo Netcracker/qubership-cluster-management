@@ -1,18 +1,20 @@
 # Deploy to real cloud accounts
 
-This guide covers real cloud accounts. For the Azure Floci lab, see
-[First run with Floci](getting-started.md#7-start-and-deploy-azure-customer1).
-For Kubernetes installed on VMs, see [Kubemarine installation](vm-installation.md).
+This guide covers real AWS, Azure and Google Cloud accounts: credentials, AWS EKS access, the per-cloud settings,
+virtual machines, backup, registries, Kubernetes API access and cost-allocation tags. For the Floci labs, see
+[First run with Floci](getting-started.md). For Kubernetes installed on VMs, see
+[Kubemarine installation](vm-installation.md).
 
 The real-cloud templates are inactive until configured and enabled. Providers read their
 credentials from environment variables (below). Real-cloud deployment has not been verified.
 
-The tools image has no Azure CLI or gcloud, and a login on the host (`az login`, `gcloud auth`) does not reach the
-tools container. Give the providers credentials as environment variables instead: add them to the stack secrets
-(`sops secrets/<stack>.yaml`) and run Atmos under `task ops -- secrets:exec STACK=<stack> -- atmos …`.
-Azure: `ARM_CLIENT_ID`, `ARM_CLIENT_SECRET`, `ARM_TENANT_ID` (a service principal). Google Cloud:
-`GOOGLE_CREDENTIALS` (the service account key JSON). Create the service principal or service account with
-the `az` or `gcloud` CLI on any other machine.
+The tools image has no Azure CLI or gcloud, and a login on the host (`az login`, `gcloud auth`, `~/.aws`) does not
+reach the tools container, which has its own home directory (`.local-runtime/home`). Give the providers credentials
+as environment variables instead: add them to the stack secrets (`sops secrets/<stack>.yaml`) and run Atmos under
+`task ops -- secrets:exec STACK=<stack> -- atmos …`. AWS: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for
+temporary credentials, `AWS_SESSION_TOKEN`. Azure: `ARM_CLIENT_ID`, `ARM_CLIENT_SECRET`, `ARM_TENANT_ID` (a service
+principal). Google Cloud: `GOOGLE_CREDENTIALS` (the service account key JSON). Create the service principal or service
+account with the `az` or `gcloud` CLI on any other machine.
 
 ## AWS EKS access
 
@@ -78,7 +80,8 @@ metadata service; on Azure and GCP, give the identity only the roles that every 
 
 Every new input defaults to what existing VMs have, and the node catalogs declare no data disks, so an upgrade plan of
 an existing stack that does not import a fragment changes nothing. `task test:upgrade-plan STACK=<stack> COMPONENT=vms`
-checks that the plan deletes, replaces or forgets nothing (creates are allowed; see the [quality gate](quality-gate.md)). Settings that replace a VM or a disk are listed in each component README.
+checks that the plan deletes, replaces or forgets nothing (creates are allowed; see the
+[quality gate](quality-gate.md)). Settings that replace a VM or a disk are listed in each component README.
 
 ### Known gaps
 
@@ -89,8 +92,8 @@ checks that the plan deletes, replaces or forgets nothing (creates are allowed; 
 
 ## Backup
 
-VMs that hold state (Nexus and the Kubemarine node groups, not the jump host) are backed up by the cloud's backup service. The product
-catalogs turn it on; a stack opts out per component or group.
+VMs that hold state (Nexus and the Kubemarine node groups, not the jump host) are backed up by the cloud's backup
+service. The product catalogs turn it on; a stack opts out per component or group.
 
 - **AWS** (`aws/backup`, `stacks/catalog/aws/backup.yaml`): one vault per stack, encrypted with its own KMS key, and
   the plan `daily` (03:00 UTC, kept 35 days). A VM joins a plan through the tag `backup-plan`, which `aws/nexus` and
@@ -155,7 +158,7 @@ The cloud resources of a stack carry the same tags (labels on GCP):
 | `managed-by` | `qubership-cluster-management` |
 
 Extra tags come from the `cost_tags` var. Set it in the `terraform` section of a stack, for example in a customer's
-`_defaults.yaml`, so that it reaches the Terraform components only, not the Helmfile ones:
+`_defaults.yaml`, so that it reaches the OpenTofu components only, not the Helmfile ones:
 
 ```yaml
 terraform:
@@ -173,7 +176,8 @@ ignores it.
 the labels `environment` and `managed_by = "terraform"` (GCP VMs). They are gone: the next apply of an existing stack
 retags its resources in place (`Environment` becomes `environment`, `ManagedBy`/`managed_by` becomes `managed-by` with
 the value `qubership-cluster-management`). Cost reports, budgets and policies that select on the old keys or on
-`terraform` must switch to the new ones. `Name` and `Role` stay.
+`terraform` must switch to the new ones ([Upgrading](upgrading.md#cost-allocation-tags-replace-the-old-tags)).
+`Name` and `Role` stay.
 
 The mandatory tags win over extra keys of the same name. Keys and values follow the GCP label rules (lowercase
 letters, digits, `_` and `-`, up to 63 characters), so a stack tags the same way on every cloud; mandatory values are
@@ -182,6 +186,6 @@ checks it); copies, not a symlink, because a Windows checkout without `core.syml
 
 | Cloud | How | Not tagged |
 |---|---|---|
-| AWS | Provider `default_tags`; the EC2 root volumes explicitly (`root_block_device.tags`) | — |
+| AWS | Provider `default_tags`; the EC2 root volumes explicitly (`root_block_device.tags`) | None |
 | GCP | Provider `default_labels`; the GKE node VMs and disks through `node_config.resource_labels` (updated in place); the VM boot disks through `boot_disk.initialize_params.labels` | Boot disks of VMs that existed before the labels: `initialize_params` is ForceNew, so the labels are ignored on existing VMs (`ignore_changes`) instead of recreating them |
 | Azure | `tags` on each taggable resource; the AKS node pool (`default_node_pool.tags`: the scale set and its instances); the cluster tags reach the node resource group and the resources AKS creates there (load balancer, public IPs, NSG, route table, identities) | OS disks of the VMs (`os_disk` has no tags, and VM tags are not copied to the disk) and of the AKS nodes. Cover them with Azure Cost Management tag inheritance (subscription or resource group tags applied to the cost records) |

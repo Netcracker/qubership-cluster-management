@@ -17,6 +17,16 @@ over SSH with packages, images, and charts served by Nexus.
 | Stack | Resolved component configuration for a customer, cloud, and environment | `customer1-aws-staging` |
 | Stack manifest | A file importing defaults/catalogs and defining deployment-specific overrides | `stacks/customers/customer1/aws/staging.yaml` |
 | Workflow | A named sequence of commands, parallel branches, and checks | `deploy-staging` in `workflows/customers/customer1/staging-terraform.yaml` |
+| OpenTofu component | An infrastructure component. OpenTofu runs it; Atmos keeps the type name `terraform` (`components.terraform`, `components/terraform/`), and [atmos.yaml](../atmos.yaml) sets its command to `tofu` | `atmos terraform plan network` runs `tofu plan` |
+| Lab | A local environment that emulates AWS or Azure with Floci on the Docker host; `task lab:up` starts it | the AWS lab of one checkout |
+| Lab slot | The numbered lab environment that one checkout leases: its Docker network, names and ports ([slot table](local-development.md#parallel-lab-environments)) | slot 0, `qcm-lab-1` |
+| Docker host | The machine whose Docker engine runs the labs and the tools container: this one, or a Linux machine reached over SSH ([Docker on another machine](local-development.md#docker-on-another-machine)) | an OrbStack VM |
+| Tools image | The Docker image with the infrastructure tools: Atmos, OpenTofu, kubectl, Helm and the others ([Tools image](tools-image.md)). The developer tools, Task and the GitHub CLI, come from `devbox shell` on the host | `qcm-tools:dev-<hash>` |
+| Tools container | The container of the tools image for one checkout; every tool and operator task runs in it | `task tools:shell` opens a shell in it |
+| Lab sidecar | A service of the lab on 127.0.0.1 that does the Docker operations of `local/lab.sh` for the tools container, with the token that `task lab:up` writes | port 4590 (AWS) and 4591 (Azure) in slot 0 |
+| Image cache | One pull-through registry per Docker host that every lab shares, so cluster images come from it, not the Internet | container `qcm-registry-cache` |
+| Developer task | A task of the root [Taskfile.yml](../Taskfile.yml), run from `devbox shell` on the host | `task lab:up`, `task lint` |
+| Operator task | A task of [local/Taskfile.yml](../local/Taskfile.yml), run in the tools container ([how to run one](local-development.md#devbox-taskfiles-and-the-tools-container)) | `prepare`, `secrets:exec` |
 
 The same component can serve multiple stacks with different parameters. Resource instances must have separate
 workspaces/backends and names. Deployment and deletion workflows operate on the same stack. A stack describes configuration; a workflow describes execution.
@@ -81,7 +91,7 @@ workflows/
 bundle/                                   # offline artifact manifest and scripts
   {apt.sh,compose.yml}                    # node OS packages, built in a clean container of the node OS
 secrets/                                  # SOPS instructions and encrypted stack secrets
-Dockerfile                                # Linux tools image (production tools)
+Dockerfile                                # Linux tools image (infrastructure tools)
 compose.yml                               # tools container for the developer Taskfile
 Taskfile.yml                              # developer tasks on the host: images, tests, lab, e2e, bundle
 taskfiles/{docs,lint}.yml                 # included Taskfiles: `task docs:diagrams`, `task lint` (docs/quality-gate.md)
@@ -185,8 +195,8 @@ For `atmos terraform apply network -s customer1-aws-staging`:
 | Resources created by AWS network | `.tf` files in `components/terraform/aws/network/` |
 | One deployment's network CIDR | `components.terraform.network.vars` in its final stack |
 | Installation or deletion order | The customer's workflow |
-| Local Floci/UI lifecycle | `local/compose.yml`, `local/compose.azure.yml` and `task lab:up` / `lab:stop` |
-| Node and kubeconfig preparation | `task -d local prepare` / `prepare-azure`: `local/lab.sh` and the lab sidecar |
+| Local lab: Floci/UI lifecycle | `local/compose.yml`, `local/compose.azure.yml` and `task lab:up` / `lab:stop` |
+| Local lab: node and kubeconfig preparation | `task -d local prepare` / `prepare-azure`: `local/lab.sh` and the lab sidecar |
 
 ## Child modules
 
@@ -385,7 +395,7 @@ The Nexus catalog enables `nexus_wait_for_ready`; the workflow inherits this set
 Within the Nexus OpenTofu module, the HTTP data source depends on the VM and its ingress rule.
 For local Floci, the external provider calls `local/lab.sh nexus-endpoint-json` with the VM ID
 and supplies the dynamically published URL to the HTTP provider. In real AWS, the URL uses the instance public
-IP, falling back to private IP, and the external script is not called. The OpenTofu runner needs network access.
+IP, falling back to private IP, on port 8081, and the external script is not called. The OpenTofu runner needs network access.
 HTTP 200 from `/service/rest/v1/status/writable` confirms write readiness without an admin password.
 On initial creation, endpoint discovery and the HTTP read run after their dependencies in the same apply;
 with unchanged dependencies, OpenTofu can read data sources during planning. There is no Atmos readiness hook.
