@@ -1,0 +1,55 @@
+# Lab stack of the existing-infrastructure option on Floci (task lab:deploy STAGE=staging-existing): the VPC, subnets,
+# security groups, IAM roles, KMS key and EKS cluster are made by a seed, the way the customer IT would
+# (local/lab/seed-existing, task lab:seed:existing, which writes .local-runtime/seed-existing.env). The stack reads them
+# from QCM_SEED_*; run the seed first: an unset variable renders as an empty string, which fails the input validation
+# at plan. Terraform components only, no load balancer.
+import:
+  - customers/customer1/aws/_defaults
+  - catalog/aws/network
+  - catalog/aws/kubernetes
+  - catalog/aws/nexus
+vars:
+  stage: staging-existing
+  environment: 'customer1-staging-existing{{ env "QCM_LAB_SUFFIX" }}'
+components:
+  terraform:
+    nexus:
+      metadata:
+        terraform_workspace: customer1-aws-staging-existing
+      vars:
+        # Lab only: the archive cache of the Docker host (task lab:nexus-cache); empty elsewhere.
+        nexus_archive_mirror: '{{ env "QCM_LAB_NEXUS_MIRROR" }}'
+        security_group_ids: ['{{ env "QCM_SEED_NEXUS_SECURITY_GROUP_ID" }}']
+    kubernetes:
+      metadata:
+        terraform_workspace: customer1-aws-staging-existing
+      vars:
+        existing_cluster_name: '{{ env "QCM_SEED_CLUSTER_NAME" }}'
+        irsa_role_arns:
+          ebs-csi: '{{ env "QCM_SEED_EBS_CSI_ROLE_ARN" }}'
+        node_role_arn: '{{ env "QCM_SEED_NODE_ROLE_ARN" }}'
+        node_security_group_ids: ['{{ env "QCM_SEED_NODE_SECURITY_GROUP_ID" }}']
+        kms_key_id: '{{ env "QCM_SEED_KMS_KEY_ARN" }}'
+    # PLAN ONLY (workflow plan-node-group): the same component and state as kubernetes, with one node group, to check
+    # that node_role_arn, node_security_group_ids and kms_key_id reach the node group and its launch template. Floci does
+    # not run managed node groups, so it is never applied.
+    kubernetes-node-group:
+      metadata:
+        component: aws/kubernetes
+        inherits: [kubernetes]
+        terraform_workspace: customer1-aws-staging-existing
+      vars:
+        node_groups:
+          main:
+            min_size: 1
+            max_size: 1
+            desired_size: 1
+    network:
+      metadata:
+        terraform_workspace: customer1-aws-staging-existing
+      vars:
+        existing_vpc_id: '{{ env "QCM_SEED_VPC_ID" }}'
+        # The keys are the ones the catalog uses (nexus: subnet_ids.a).
+        existing_subnet_ids:
+          a: '{{ env "QCM_SEED_SUBNET_A_ID" }}'
+          b: '{{ env "QCM_SEED_SUBNET_B_ID" }}'

@@ -15,6 +15,10 @@
 # bundle/*.sh (manifest-driven downloads) and local/lab/lab-api.sh (a CGI script inside the lab sidecar).
 version: '3'
 
+# The values the seed of the existing-infrastructure lab stack wrote (task lab:seed:existing); absent otherwise.
+# Task reads it when it starts, so run lab:seed:existing and lab:deploy as two task commands.
+dotenv: ['.local-runtime/seed-existing.env']
+
 includes:
   docs: taskfiles/docs.yml
   # `task lint`: the quality-gate scanners (tflint, Trivy, yamllint) in their own images.
@@ -61,6 +65,8 @@ vars:
     HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy
     SOPS_AGE_KEY SOPS_AGE_KEY_FILE SOPS_AGE_KEY_CMD BUNDLE_DIR BUNDLE_MANIFEST NEXUS_ENDPOINT_TIMEOUT
     LOGS_UPLOAD_URL LOGS_GCS_HMAC_ACCESS_ID LOGS_GCS_HMAC_SECRET AWS_ENDPOINT_URL_S3
+    QCM_SEED_VPC_ID QCM_SEED_SUBNET_A_ID QCM_SEED_SUBNET_B_ID QCM_SEED_NODE_SECURITY_GROUP_ID
+    QCM_SEED_NEXUS_SECURITY_GROUP_ID QCM_SEED_NODE_ROLE_ARN QCM_SEED_EBS_CSI_ROLE_ARN QCM_SEED_KMS_KEY_ARN QCM_SEED_CLUSTER_NAME
   # Prefix that runs a command in the tools container (no stdin: it would swallow the caller's).
   X: >-
     docker exec{{range splitList " " .TOOLS_ENV}} -e {{.}}{{end}} -w "{{.ROOT_DIR}}" {{.TOOLS}}
@@ -68,12 +74,16 @@ vars:
   # The local test environment: `task e2e CLOUD=azure`, `task lab:up CUSTOMER=customer2` and so on.
   CLOUD: aws
   CUSTOMER: customer1
-  STACK: '{{.CUSTOMER}}-{{.CLOUD}}-staging'
-  # customer1 AWS lives in staging-terraform.yaml; the other customers and clouds in <customer>/<cloud>.yaml.
+  # The stage of the lab stack. customer1 AWS has three: staging (the default), staging-private (no Internet gateway,
+  # internal load balancer) and staging-existing (VPC, cluster and IAM made by the seed, task lab:seed:existing).
+  STAGE: staging
+  STACK: '{{.CUSTOMER}}-{{.CLOUD}}-{{.STAGE}}'
+  # customer1 AWS lives in staging-terraform.yaml (staging) and <stage>.yaml; the other customers and clouds in
+  # <customer>/<cloud>.yaml.
   WORKFLOWS: >-
-    {{if and (eq .CUSTOMER "customer1") (eq .CLOUD "aws")}}customers/customer1/staging-terraform{{else}}customers/{{.CUSTOMER}}/{{.CLOUD}}{{end}}
-  DEPLOY: deploy-staging
-  DESTROY: destroy-staging
+    {{if and (eq .CUSTOMER "customer1") (eq .CLOUD "aws")}}customers/customer1/{{if eq .STAGE "staging"}}staging-terraform{{else}}{{.STAGE}}{{end}}{{else}}customers/{{.CUSTOMER}}/{{.CLOUD}}{{end}}
+  DEPLOY: deploy-{{.STAGE}}
+  DESTROY: destroy-{{.STAGE}}
   # First two octets of the network of lab environment 0, aws-local_default (172.18.0.0/16 unless taken, e.g. by
   # kind), when it is created; slots 1.. use 10.99.<slot>.0/24.
   LAB_NET_PREFIX: '{{.QCM_LAB_NET_PREFIX | default "172.18"}}'
@@ -246,6 +256,7 @@ tasks:
     cmds:
       - task: test:stacks
       - task: test:modules
+      - task: test:lab-fixtures
       - task: test:scripts
       - task: test:ops
       - task: test:docs
@@ -359,6 +370,17 @@ tasks:
       - '{{.X}} tofu -chdir={{.MODULE}} validate -no-color'
       - cmd: '{{.X}} tofu -chdir={{.MODULE}} test -no-color'
         if: test -d {{.MODULE}}/tests
+
+  test:lab-fixtures:
+    desc: 'OpenTofu fmt, init (no backend) and validate of the lab fixture roots (local/lab/seed-existing)'
+    deps: [tools:up]
+    vars:
+      FIXTURES: local/lab/seed-existing
+    cmds:
+      - '{{.X}} tofu fmt -check -recursive {{.FIXTURES}}'
+      - for: {var: FIXTURES, split: ' '}
+        task: test:module
+        vars: {MODULE: '{{.ITEM}}'}
 
   test:scripts:
     desc: Check the syntax of the Bash scripts
@@ -651,8 +673,11 @@ tasks:
       - '{{.COMPOSE}} stop'
 
   lab:deploy:
-    desc: 'Run the DEPLOY workflow (default {{.DEPLOY}}) of CUSTOMER/CLOUD on the running emulator'
+    desc: 'Run the DEPLOY workflow (default {{.DEPLOY}}) of CUSTOMER/CLOUD/STAGE on the running emulator'
     deps: [lab:required]
+    preconditions:
+      - sh: test '{{.STAGE}}' != staging-existing -o -s .local-runtime/seed-existing.env
+        msg: 'The stack {{.STACK}} reads the seed: run task lab:seed:existing first (and then lab:deploy as a separate task command).'
     env:
       ATMOS_COMPONENTS_TERRAFORM_APPLY_AUTO_APPROVE: 'true'
     cmds:
@@ -668,7 +693,7 @@ tasks:
       - '{{.X}} helm --kubeconfig {{.KUBECONFIG_FILE}} list -A'
 
   lab:destroy:
-    desc: 'Run the DESTROY workflow (default {{.DESTROY}}) of CUSTOMER/CLOUD'
+    desc: 'Run the DESTROY workflow (default {{.DESTROY}}) of CUSTOMER/CLOUD/STAGE'
     deps: [lab:required]
     env:
       ATMOS_COMPONENTS_TERRAFORM_APPLY_AUTO_APPROVE: 'true'
@@ -682,13 +707,15 @@ tasks:
       CLUSTERS:
         sh: >-
           f=components/terraform/{{.CLOUD}}/kubernetes/terraform.tfstate.d/{{.STACK}}/terraform.tfstate;
-          if test -s "$f"; then grep -cE '"type": "(aws_eks_cluster|azurerm_kubernetes_cluster)"' "$f" || true; else echo 0; fi
-      # Managed resources in the network state: with none either, the stack was never deployed (the other components read
-      # the network state and fail without it).
+          if test -s "$f"; then grep -A1 '"mode": "managed"' "$f" | grep -cE '"type": "(aws_eks_cluster|azurerm_kubernetes_cluster)"' || true; else echo 0; fi
+      # Managed resources in the network, kubernetes and nexus states (the existing-infrastructure stack has no cluster
+      # in its state, but a Nexus VM and add-ons): with none either, the stack was never deployed (the other components
+      # read the network state and fail without it).
       NETWORKS:
         sh: >-
-          f=components/terraform/{{.CLOUD}}/network/terraform.tfstate.d/{{.STACK}}/terraform.tfstate;
-          if test -s "$f"; then grep -c '"mode": "managed"' "$f" || true; else echo 0; fi
+          n=0; for c in network kubernetes nexus; do
+          f=components/terraform/{{.CLOUD}}/$c/terraform.tfstate.d/{{.STACK}}/terraform.tfstate;
+          if test -s "$f"; then n=$((n + $(grep -c '"mode": "managed"' "$f" || true))); fi; done; echo $n
     cmds:
       - task: lab:trust
       # The cluster is in the state but its kubeconfig is gone (.local-runtime deleted, another clone): write it again,
@@ -700,7 +727,7 @@ tasks:
         if: test "{{.CLUSTERS}}" -gt 0 -a ! -s {{.KUBECONFIG_FILE}}
       - cmd: '{{.X}} task -d local logs:run STACK={{.STACK}} -- atmos workflow {{.DESTROY}} -f {{.WORKFLOWS}}'
         if: test "{{.CLUSTERS}}" -gt 0
-      - cmd: 'echo "Nothing deployed in {{.STACK}} (no network and no cluster in the state): nothing to destroy."'
+      - cmd: 'echo "Nothing deployed in {{.STACK}} (no resources in the state): nothing to destroy."'
         if: test "{{.CLUSTERS}}" -eq 0 -a "{{.NETWORKS}}" -eq 0
       - cmd: |-
           echo 'No cluster in the state of {{.STACK}}: skipping the services in the cluster.'
@@ -710,6 +737,63 @@ tasks:
       # name would reuse it and fail on the old node address. Remove such volumes once no container uses them.
       - >-
         docker volume ls -q --filter dangling=true | grep -E '^floci-aws-(s[0-9]+-)?eks-' | xargs -r docker volume rm >/dev/null
+
+  # --- Seed of the existing-infrastructure lab stack (local/lab/seed-existing) -----------------------------------
+  # L3: lab:up, lab:seed:existing, lab:deploy STAGE=staging-existing, lab:assert:existing, lab:destroy
+  # STAGE=staging-existing, lab:unseed:existing, lab:release. Each is its own task command: lab:deploy reads the seed's
+  # values from the .local-runtime/seed-existing.env file that lab:seed:existing wrote (dotenv above).
+
+  lab:seed:existing:
+    desc: 'Create what the customer IT would hand over (VPC, subnets, security groups, IAM roles, KMS key, EKS cluster without node groups) on the running AWS emulator; writes .local-runtime/seed-existing.env'
+    deps: [lab:required, tools:up]
+    vars: &seed_vars
+      # Run in the tools container, which has the lab environment (QCM_LAB_*): the endpoint, the suffix of the names and
+      # the VPC range of this checkout's slot (two /16 above staging.yaml). The fixture's state stays in .local-runtime,
+      # outside the fixture directory.
+      SEED_ENV: >-
+        TF_VAR_local_endpoint=http://localhost:$QCM_LAB_AWS_PORT TF_VAR_environment=customer1-staging-existing$QCM_LAB_SUFFIX
+        TF_VAR_vpc_cidr=10.$((42 + 16 * ${QCM_LAB_SLOT:-0})).0.0/16
+      SEED_DIR: local/lab/seed-existing
+      SEED_STATE: '{{.ROOT_DIR}}/.local-runtime/seed-existing.tfstate'
+    cmds:
+      - '{{.X}} tofu -chdir={{.SEED_DIR}} init -input=false -lockfile=readonly -no-color >/dev/null'
+      - '{{.X}} sh -c ''{{.SEED_ENV}} tofu -chdir={{.SEED_DIR}} apply -auto-approve -input=false -no-color -state={{.SEED_STATE}}'''
+      # QCM_SEED_<OUTPUT NAME> for every output of the fixture; the file is private like the other runtime files.
+      - >-
+        {{.X}} sh -c 'tofu -chdir={{.SEED_DIR}} output -state={{.SEED_STATE}} -json
+        | jq -r "to_entries[] | \"QCM_SEED_\(.key | ascii_upcase)=\(.value.value)\""'
+        >.local-runtime/seed-existing.env.tmp
+      - chmod 600 .local-runtime/seed-existing.env.tmp && mv .local-runtime/seed-existing.env.tmp .local-runtime/seed-existing.env
+      - 'echo "Seed ready: .local-runtime/seed-existing.env. Next: task lab:deploy STAGE=staging-existing"'
+
+  lab:unseed:existing:
+    desc: 'Remove the seed resources again, after lab:destroy STAGE=staging-existing'
+    deps: [lab:required, tools:up]
+    vars: *seed_vars
+    preconditions:
+      - sh: >-
+          for c in network kubernetes nexus; do
+          f=components/terraform/aws/$c/terraform.tfstate.d/customer1-aws-staging-existing/terraform.tfstate;
+          if test -s "$f" && grep -q '"mode": "managed"' "$f"; then exit 1; fi; done
+        msg: 'The stack customer1-aws-staging-existing still has resources in its state: run task lab:destroy STAGE=staging-existing first.'
+    cmds:
+      - '{{.X}} sh -c ''{{.SEED_ENV}} tofu -chdir={{.SEED_DIR}} destroy -auto-approve -input=false -no-color -state={{.SEED_STATE}}'''
+      - rm -f .local-runtime/seed-existing.env .local-runtime/seed-existing.tfstate .local-runtime/seed-existing.tfstate.backup
+      # The seed's cluster leaves its node volume like any cluster destroyed by OpenTofu on the emulator (see lab:destroy).
+      - >-
+        docker volume ls -q --filter dangling=true | grep -E '^floci-aws-(s[0-9]+-)?eks-' | xargs -r docker volume rm >/dev/null
+
+  lab:assert:private:
+    desc: 'After lab:deploy STAGE=staging-private: no Internet gateway or public route table, VPC endpoints present, load balancer internal (exit 1 on a miss)'
+    deps: [lab:required, tools:up]
+    cmds:
+      - '{{.X}} task -d local assert:private STACK={{.CUSTOMER}}-aws-staging-private'
+
+  lab:assert:existing:
+    desc: 'After lab:deploy STAGE=staging-existing: the state holds none of the resources the seed made, and the outputs equal the seed values (exit 1 on a miss)'
+    deps: [lab:required, tools:up]
+    cmds:
+      - '{{.X}} task -d local assert:existing STACK={{.CUSTOMER}}-aws-staging-existing'
 
   lab:diagnostics:
     desc: 'Containers, emulator logs, pods and recent events on the host console (the log archives are made by logs:run)'
@@ -752,7 +836,8 @@ tasks:
         if: test -z "$(docker ps -q --filter label=com.docker.compose.project.working_dir={{.ROOT_DIR}}/local)"
       # Stale access files of the released lab: a kubeconfig whose CA is gone fails a later destroy with an x509 error, and
       # a known_hosts entry of a node that no longer exists makes SSH refuse the next one at the same address.
-      - cmd: rm -f .local-runtime/kubeconfig-*.yaml .local-runtime/known_hosts-*
+      # The seed's state and values describe resources of the removed emulator.
+      - cmd: rm -f .local-runtime/kubeconfig-*.yaml .local-runtime/known_hosts-* .local-runtime/seed-existing.*
         if: test -z "$(docker ps -q --filter label=com.docker.compose.project.working_dir={{.ROOT_DIR}}/local)"
 
   e2e:
