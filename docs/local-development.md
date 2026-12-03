@@ -33,8 +33,7 @@ reference only, nothing reads it automatically. On Linux and WSL 2 it is not nee
 
 Every task that uses the tools starts the tools container first: a Dockerfile change rebuilds the image and recreates
 the container, an unchanged one is skipped.
-The tools image keeps production tools only, Task among them for the
-operator Taskfile [local/Taskfile.yml](../local/Taskfile.yml), which the Atmos workflows call in the container.
+The tools image keeps production tools only, Task among them ([Tools image](tools-image.md#task-in-both-places)).
 `task --list` shows every task; `task run -- <command>` runs a tool (`task run -- atmos describe stacks`) and
 `task ops -- <task>` an operator task.
 
@@ -59,8 +58,6 @@ task lab:release                              # after lab:destroy: remove this l
 
 `STACK` defaults to `<CUSTOMER>-<CLOUD>-staging` and the workflow file to `customers/<CUSTOMER>/<CLOUD>`;
 customer1 AWS uses `customers/customer1/staging-terraform`.
-The dev tools image is `qcm-tools:dev-<hash>`, the hash of its build input (`Dockerfile`, `.dockerignore`): checkouts
-with the same input share one image, others build their own. `task image:prune` removes dev tags that no container uses.
 Overrides: `IMAGE=` (or `QCM_TOOLS_IMAGE` in the environment) picks another tools image;
 `LAB_NET_PREFIX=` (or `QCM_LAB_NET_PREFIX`) sets the first two octets of the slot 0 lab network, default `172.18`
 (use another, e.g. `172.28`, when kind or another network already holds it).
@@ -76,36 +73,6 @@ stay root-owned; give them back once before the first task:
 ```bash
 sudo chown -R "$(id -u):$(id -g)" .local-runtime components/terraform
 ```
-
-### Extending the tools image
-
-Edit the [Dockerfile](../Dockerfile); `task image` (or any task that starts the tools container) rebuilds it.
-
-1. **AWS CLI service:** the image keeps 17 service models. Append the name (as in `aws <service>`) to `AWSCLI_SERVICES`
-   (an empty value keeps all of them), rebuild, and check with `task run -- aws <service> help`.
-2. **Helm plugin:** add a pinned, sha256-verified download like the `helm-diff` part of the `helm` stage, installed
-   into `/plugins`, which the final image copies to `HELM_PLUGINS=/usr/local/share/helm/plugins` (readable by any uid).
-3. **Another tool binary:** add a stage `FROM gobase AS <tool>` with `ARG <TOOL>_VERSION <TOOL>_SHA256_AMD64
-   <TOOL>_SHA256_ARM64 TARGETARCH`, download with `fetch URL FILE SHA_AMD64 SHA_ARM64` into `/out`, run
-   `strip-check /out/<tool> version` for a Go binary (strip, start check), and add `COPY --from=<tool> /out/ /usr/local/bin/`
-   to the final stage. Take the hashes from the project's release checksums; a mismatch fails the build.
-4. A system package goes into the `rootfs` stage's `apt-get install`; one that needs perl needs the perl note in
-   [vm-installation.md](vm-installation.md).
-
-**Bumping a tool by hand.** [Dependabot](../.github/dependabot.yml) does not see these: the versions and checksums
-are plain `ARG`s, not a package manifest. The same goes for `devbox.lock`. To bump a tool:
-
-1. Change `<TOOL>_VERSION` in the [Dockerfile](../Dockerfile).
-2. Copy the new `<TOOL>_SHA256_AMD64` and `_ARM64` from the release's checksum file (or `sha256sum` the two
-   downloaded binaries); a wrong hash fails the build, which is intended.
-3. Update the version in the [tools table](getting-started.md#2-the-tools) and run `task image:release` (or `task test`) to check the build.
-4. Task and the other Devbox packages: `devbox update <package>` (or `devbox update` for all) rewrites `devbox.lock`;
-   commit it with `devbox.json`. Keep `devbox-version` in `.github/workflows/*.yml` in step with the local Devbox.
-5. Images inside Taskfiles, which Dependabot does not see either: `SYSTEM_IMAGES` of `lab:cache-warm` in the
-   [Taskfile](../Taskfile.yml) (the k3s system images `rancher/mirrored-coredns-coredns`, `mirrored-metrics-server` and
-   `mirrored-pause`: change them with the k3s version of Floci, the image in [local/compose.yml](../local/compose.yml))
-   and `ALPINE_IMAGE` (the warm-up, `lab:release` and the Docker queries of [local/lab-env.sh](../local/lab-env.sh)).
-   `ALPINE_IMAGE` keeps the digest of `local/lab/Dockerfile`, which Dependabot updates.
 
 ## Parallel lab environments
 
@@ -176,9 +143,6 @@ six labs at once did). Two settings keep that from happening:
 |---|---|---|
 | Admission (`task lab:up`) | `LAB_MEM_MIB`: 5120 for customer1 AWS (with Nexus), 2560 otherwise | After the lease, `local/lab-env.sh admit` waits until the budgets of the labs that run, plus those leased earlier that still start, plus this one fit the host memory less 8192 MiB (`LAB_MEM_RESERVE_MIB`), and the host has this lab's budget available now |
 | Node memory | `QCM_LAB_EKS_MAX_MEMORY_MIB=3072` | Ceiling of each Floci k3s node container; Floci derives the kubelet reservations and eviction threshold from it, so a lab that outgrows it evicts its own pods instead of the kernel killing other labs' |
-
-The tools image is not UPX-packed, so each tool process does not hold its own unpacked copy in memory
-([tools image](vm-installation.md#1-prepare-the-operator-environment)).
 
 The lease network carries the lab's budget (label `qcm.lab.mem_mib`), so every checkout sees the budgets of the
 others; leases are served in the order they were taken, so parallel `lab:up` calls queue. `LAB_ADMIT_WAIT`

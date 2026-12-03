@@ -52,25 +52,8 @@ Install [Devbox](https://www.jetify.com/devbox/docs/installing_devbox/) and Git 
 
 ## 2. The tools
 
-| Tool | Version | Where |
-|---|---|---|
-| Task | 3.53.1 | `devbox shell` ([devbox.json](../devbox.json)) and the tools image, for the operator Taskfile |
-| GitHub CLI (`gh`) | 2.104.0 | `devbox shell`: pull requests, issues and workflow runs ([signing in](#github-cli-sign-in)) |
-| Atmos | 1.234.1 | tools image ([Dockerfile](../Dockerfile)) |
-| OpenTofu | 1.13.9 (modules require >= 1.8.0) | tools image |
-| kubectl | 1.34.3 | tools image |
-| Helm, helm-diff | 4.3.1, 3.15.13 | tools image |
-| Helmfile | 1.8.1 | tools image |
-| AWS CLI | 2.37.9, 17 service models (`AWSCLI_SERVICES`) | tools image |
-| Kubemarine | 0.55.0 | tools image |
-| sops, age | 3.13.3, 1.3.2 | tools image |
-| crane, yq | 0.22.1, 4.53.6 | tools image |
-
-The Dockerfile pins the versions; a version change also needs the new `<TOOL>_SHA256_AMD64` and `_ARM64` build args,
-or the build fails. The first task that needs the tools builds the image, and a Dockerfile change rebuilds it.
-To add a tool or bump a version: [Extending the tools image](local-development.md#extending-the-tools-image).
-OpenTofu replaced Terraform in the image; for existing state see
-[Upgrading](upgrading.md#opentofu-replaces-terraform).
+`devbox shell` brings Task and the GitHub CLI. The other tools run in the tools image, which the first task that needs
+them builds. Versions, contents and how to change them: [Tools image](tools-image.md).
 
 ### GitHub CLI sign-in
 

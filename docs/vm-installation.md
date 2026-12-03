@@ -74,19 +74,8 @@ Run the commands from the repository root in a Linux shell (a Linux VM or WSL 2)
 `devbox shell` ([Devbox](https://www.jetify.com/devbox), [devbox.json](../devbox.json)) brings the developer tools,
 [Task](https://taskfile.dev) among them ([Taskfile.yml](../Taskfile.yml), `task --list`). The infrastructure tools
 run in the tools container ([Dockerfile](../Dockerfile), [compose.yml](../compose.yml)) with the checkout mounted
-at the same path and the host network. The image has Atmos, OpenTofu, Task, Helm with helm-diff, Helmfile, kubectl,
-Kubemarine, the AWS CLI, sops, age, gpg, crane, and yq: production tools only.
-
-The AWS CLI keeps 17 service models; how to add a service, a Helm plugin or a tool: [Extending the tools image](local-development.md#extending-the-tools-image).
-Not in the image: unzip, binutils, python3-venv, gpgsm/dirmngr, the Docker CLI and Compose, Terraform; a derived image
-installs what it needs.
-The Go tools are not packed: a packed binary unpacks itself into private memory at every start, which slows every
-atmos call and multiplies the memory of parallel calls. Helm plugins live in
-`HELM_PLUGINS=/usr/local/share/helm/plugins`, outside HOME: install more there in a derived image.
-The image sets `ATMOS_VERSION_CHECK_ENABLED=false`: the release check adds a network request to every atmos call,
-and the version is pinned in the Dockerfile. Set it to `true` to see the notice.
-To keep the image small, perl is replaced by empty placeholder packages; before installing a package that needs perl
-into the image or a derived one, run `apt-get install --reinstall perl liberror-perl git-man`.
+at the same path and the host network. The image has
+production tools only ([Tools image](tools-image.md)).
 
 ```bash
 devbox shell
@@ -96,8 +85,7 @@ task tools:shell   # builds the image for this machine's platform when the Docke
 Run the rest of this guide in that shell: `task -d local …`, `atmos`, `sops`, `age-keygen` and `kubectl` exist only
 in the tools image. From `devbox shell` on the host, run an operator task as `task ops -- <task> …` instead.
 Every task that uses the tools starts the container the same way, so a Dockerfile change is picked up on the next task.
-`task image:release` builds the linux/amd64 image as CI does (`qcm-tools:local`); pass it as
-`task tools:shell IMAGE=qcm-tools:local` to use it instead of the native build.
+To run the CI build of the image instead: [image tags](tools-image.md#image-tags).
 
 The checkout mount keeps the state, the bundle, and kubeconfigs across container runs.
 Run commands that share a tunnel in the same tools container. A tunnel started there exits when the container is
