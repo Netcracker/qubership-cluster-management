@@ -62,3 +62,20 @@ variable "local_endpoint" {
   type        = string
   default     = null
 }
+
+variable "internal" {
+  description = "Create an internal (private) load balancer, reachable from inside the VPC and connected networks only. Default false: internet-facing"
+  type        = bool
+  default     = false
+}
+
+variable "ingress_cidrs" {
+  description = "IPv4 CIDR blocks allowed to reach the load balancer on ports 80 and 443; one security group rule per block and port. The default allows every address; narrow it together with internal = true for a private ALB"
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+
+  validation {
+    condition     = length(var.ingress_cidrs) > 0 && alltrue([for c in var.ingress_cidrs : can(cidrnetmask(c))])
+    error_message = "ingress_cidrs must be a non-empty list of valid IPv4 CIDR blocks (for example 10.0.0.0/8)."
+  }
+}
