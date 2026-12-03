@@ -27,3 +27,22 @@ run "role_trusts_only_its_service_account" {
     error_message = "one managed policy expected"
   }
 }
+
+run "boundary_is_null_by_default" {
+  command = plan
+  assert {
+    condition     = aws_iam_role.this["ebs-csi"].permissions_boundary == null
+    error_message = "without permissions_boundary the role carries none"
+  }
+}
+
+run "boundary_reaches_the_role" {
+  command = plan
+  variables {
+    permissions_boundary = "arn:aws:iam::000000000000:policy/boundary"
+  }
+  assert {
+    condition     = aws_iam_role.this["ebs-csi"].permissions_boundary == "arn:aws:iam::000000000000:policy/boundary"
+    error_message = "the role must carry the permissions boundary"
+  }
+}

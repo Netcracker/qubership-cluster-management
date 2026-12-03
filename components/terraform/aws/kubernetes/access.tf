@@ -12,14 +12,14 @@ locals {
 resource "aws_eks_access_entry" "this" {
   for_each = local.access_entries
 
-  cluster_name  = aws_eks_cluster.main.name
+  cluster_name  = local.cluster.name
   principal_arn = each.value.principal_arn
 }
 
 resource "aws_eks_access_policy_association" "this" {
   for_each = local.access_entries
 
-  cluster_name  = aws_eks_cluster.main.name
+  cluster_name  = local.cluster.name
   principal_arn = aws_eks_access_entry.this[each.key].principal_arn
   policy_arn    = each.value.policy_arn
 
