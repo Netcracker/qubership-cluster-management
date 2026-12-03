@@ -198,7 +198,8 @@ Expected: Ready node, ready application pods, deployed Helm releases. A complete
 The Floci UI and application URLs: [AWS application endpoints](local-development.md#aws-application-endpoints).
 Application login/token requirements still apply.
 
-customer2 has its own workflow: `task lab:deploy CUSTOMER=customer2`.
+customer2 has its own workflows: `task lab:deploy CUSTOMER=customer2`, and `task lab:destroy CUSTOMER=customer2` to
+remove it (a plain `task lab:destroy` acts on customer1).
 
 ## 7. Start and deploy Azure customer1
 

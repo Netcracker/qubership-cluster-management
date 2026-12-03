@@ -23,7 +23,7 @@ devbox shell
 task --list                       # every task
 task test                         # stacks, modules and scripts; changes nothing
 task lint                         # quality gate
-task e2e                          # local AWS lab: up, deploy, check, destroy, release (CLOUD=azure, KEEP=true)
+task e2e                          # local AWS lab: up, deploy, check, destroy, release (CLOUD=azure, CUSTOMER=customer2, KEEP=true)
 ```
 
 `task e2e` deploys a whole lab and takes the longest on its first run, with an empty image cache.
