@@ -52,6 +52,7 @@ No modules.
 | <a name="input_subnet_id"></a> [subnet\_id](#input\_subnet\_id) | ID of the subnet of the Nexus VM | `string` | n/a | yes |
 | <a name="input_tenant"></a> [tenant](#input\_tenant) | Customer identifier, passed by Atmos from the stack context | `string` | n/a | yes |
 | <a name="input_vpc_id"></a> [vpc\_id](#input\_vpc\_id) | ID of the VPC of the Nexus VM | `string` | n/a | yes |
+| <a name="input_allowed_cidrs"></a> [allowed\_cidrs](#input\_allowed\_cidrs) | IPv4 CIDRs allowed to reach Nexus on port 8081, one security group rule each; the default keeps the rule open to the Internet. Ignored with `security_group_ids` | `list(string)` | <pre>[<br/>  "0.0.0.0/0"<br/>]</pre> | no |
 | <a name="input_backup_plan"></a> [backup\_plan](#input\_backup\_plan) | Name of the AWS Backup plan of `aws/backup` that takes the VM (the tag `backup-plan`), or null for no backup | `string` | `null` | no |
 | <a name="input_cloud"></a> [cloud](#input\_cloud) | Cloud identifier, passed by Atmos from the stack context | `string` | `null` | no |
 | <a name="input_cost_tags"></a> [cost\_tags](#input\_cost\_tags) | Extra cost-allocation tags, for example `{ cost-center = "cc-1234", owner = "team-x" }`; the mandatory tags (`tenant`, `stage`, `environment`, `cloud`, `managed-by`) win over keys of the same name | `map(string)` | `{}` | no |
@@ -60,6 +61,7 @@ No modules.
 | <a name="input_nexus_readiness_url"></a> [nexus\_readiness\_url](#input\_nexus\_readiness\_url) | Full Nexus writable-status endpoint URL | `string` | `null` | no |
 | <a name="input_nexus_wait_for_ready"></a> [nexus\_wait\_for\_ready](#input\_nexus\_wait\_for\_ready) | Wait for Nexus readiness during OpenTofu apply | `bool` | `false` | no |
 | <a name="input_region"></a> [region](#input\_region) | AWS region of the resources | `string` | `"us-east-1"` | no |
+| <a name="input_security_group_ids"></a> [security\_group\_ids](#input\_security\_group\_ids) | IDs of existing security groups of the Nexus VM; null creates its own security group and rules, a list uses exactly these groups and creates no security group and no rule. Set at installation. Setting it on an applied stack that created the security group plans its deletion; run `task test:upgrade-plan STRICT=true` first. | `list(string)` | `null` | no |
 
 ## Outputs
 
