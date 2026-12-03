@@ -110,6 +110,39 @@ tasks:
     cmds:
       - '{{.AGE}} sops exec-env secrets/{{.STACK}}.yaml {{.CLI_ARGS | shellQuote}}'
 
+  # --- Checks against an applied stack ------------------------------------------------------------------------
+
+  upgrade-plan:
+    desc: 'Plan COMPONENT of an applied STACK with the current code; fails if the plan deletes, replaces or forgets anything'
+    dir: '{{.REPO}}'
+    requires: {vars: [STACK, COMPONENT]}
+    vars:
+      # A private directory under the git-ignored runtime directory.
+      PLANDIR: '{{.REPO}}/.local-runtime/upgrade-plan'
+      PLANFILE: '{{.PLANDIR}}/{{.STACK}}-{{.COMPONENT}}.tfplan'
+      PLANJSON: '{{.PLANFILE}}.json'
+    preconditions:
+      # regexMatch checks the whole value; `echo | grep` would pass a value with one good line among several.
+      - sh: '{{if regexMatch "^[a-z0-9]+(-[a-z0-9]+)*$" .STACK}}true{{else}}false{{end}}'
+        msg: 'Invalid stack name: {{.STACK}}'
+      - sh: '{{if regexMatch "^[a-z0-9]+(-[a-z0-9]+)*$" .COMPONENT}}true{{else}}false{{end}}'
+        msg: 'Invalid component name: {{.COMPONENT}}'
+    cmds:
+      - defer: rm -f {{.PLANFILE | shellQuote}} {{.PLANJSON | shellQuote}}
+      # A plan holds every variable in clear text. Task's built-in shell has no umask, so both files go into a
+      # directory only the owner can enter, until the deferred rm.
+      - mkdir -p {{.PLANDIR | shellQuote}}
+      - chmod 700 {{.PLANDIR | shellQuote}}
+      # Atmos writes its own planfile unless told not to; the explicit -out keeps the file in the private directory.
+      - >-
+        atmos terraform plan {{.COMPONENT | shellQuote}} -s {{.STACK | shellQuote}}
+        --skip-planfile=true -input=false -out={{.PLANFILE | shellQuote}}
+      # --skip-init keeps the init output out of the JSON.
+      - >-
+        atmos terraform show {{.COMPONENT | shellQuote}} -s {{.STACK | shellQuote}}
+        --skip-init -json {{.PLANFILE | shellQuote}} > {{.PLANJSON | shellQuote}}
+      - jq -e -r -f taskfiles/upgrade-plan.jq {{.PLANJSON | shellQuote}}
+
   # --- VM installation (docs/vm-installation.md); the SSH steps run under secrets:exec ------------------------
 
   tunnel:
