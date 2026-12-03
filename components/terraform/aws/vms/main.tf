@@ -4,7 +4,14 @@ resource "aws_key_pair" "main" {
   public_key = var.ssh_public_key
 }
 
+locals {
+  # Null creates the group's own security group and rules; a list uses those groups and creates none.
+  own_security_group = var.security_group_ids == null
+}
+
 resource "aws_security_group" "main" {
+  count = local.own_security_group ? 1 : 0
+
   name        = "${var.environment}-${var.name}"
   description = "${var.name}: free traffic inside the group, listed ports from allowed CIDRs"
   vpc_id      = var.vpc_id
@@ -13,7 +20,9 @@ resource "aws_security_group" "main" {
 # Accepted until 2027-02-17 (baseline of the quality gate): Kubernetes VMs reach Nexus and the package mirrors; restrict once the offline network model is fixed.
 #trivy:ignore:AWS-0104:exp:2027-02-17
 resource "aws_vpc_security_group_egress_rule" "outbound" {
-  security_group_id = aws_security_group.main.id
+  count = local.own_security_group ? 1 : 0
+
+  security_group_id = aws_security_group.main[0].id
 
   ip_protocol = "-1"
   cidr_ipv4   = "0.0.0.0/0"
@@ -21,19 +30,22 @@ resource "aws_vpc_security_group_egress_rule" "outbound" {
 
 # Kubernetes, etcd and the CNI (including IPIP/VXLAN) between nodes.
 resource "aws_vpc_security_group_ingress_rule" "internal" {
-  security_group_id = aws_security_group.main.id
+  count = local.own_security_group ? 1 : 0
+
+  security_group_id = aws_security_group.main[0].id
 
   ip_protocol                  = "-1"
-  referenced_security_group_id = aws_security_group.main.id
+  referenced_security_group_id = aws_security_group.main[0].id
 }
 
 resource "aws_vpc_security_group_ingress_rule" "ports" {
-  for_each = {
+  # The keys are the same as before; an empty map with `security_group_ids` creates no rule.
+  for_each = local.own_security_group ? {
     for pair in setproduct(var.ports, var.allowed_cidrs) :
     "${pair[0]}-${pair[1]}" => { port = pair[0], cidr = pair[1] }
-  }
+  } : {}
 
-  security_group_id = aws_security_group.main.id
+  security_group_id = aws_security_group.main[0].id
 
   ip_protocol = "tcp"
   from_port   = each.value.port
@@ -50,7 +62,7 @@ resource "aws_instance" "vm" {
   key_name                    = aws_key_pair.main.key_name
   associate_public_ip_address = var.public
 
-  vpc_security_group_ids = [aws_security_group.main.id]
+  vpc_security_group_ids = local.own_security_group ? [aws_security_group.main[0].id] : var.security_group_ids
 
   private_ip           = each.value.private_ip
   iam_instance_profile = var.iam_instance_profile
