@@ -1,0 +1,5 @@
+apiVersion: v2
+name: entry
+description: The Gateway through which traffic enters the cluster, its GatewayClass and Envoy settings
+type: application
+version: 0.1.0

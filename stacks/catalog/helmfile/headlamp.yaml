@@ -11,9 +11,6 @@ components:
           fullnameOverride: headlamp
           image:
             tag: v0.46.0
-          service:
-            type: NodePort
-            nodePort: 30083
           serviceAccount:
             create: true
             name: headlamp

@@ -1,6 +1,8 @@
 # traefik
 
-Installs Traefik from the `traefik` chart into the `traefik` namespace. It routes traffic into the cluster; the readiness examples use it as their ingress controller.
+Installs Traefik from the `traefik` chart into the `traefik` namespace. It is the Ingress controller inside the
+cluster, behind the entry Gateway: the HTTPRoute of its hosts comes from the envoy-gateway catalog, and the readiness
+examples use it as their ingress controller.
 
 <!-- BEGIN_CATALOG_DOCS -->
 ## Parameters
@@ -10,9 +12,9 @@ Defaults of `components.helmfile.traefik.vars` in `stacks/catalog/helmfile/traef
 | Name | Catalog default |
 | --- | --- |
 | `chart_version` | `42.3.0` |
-| `values` | map: `service`, `ports`, `providers`, `env`, `additionalArguments` |
+| `values` | map: `service`, `providers` |
 
-Optional, without a catalog default (set by the stack or by `helmfile.vars`): `helm_timeout`.
+Optional, without a catalog default (set by the stack or by `helmfile.vars`): `helm_timeout`, `route`.
 
 ## Component dependencies
 

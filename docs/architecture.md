@@ -65,7 +65,10 @@ components/
     gcp/{network,kubernetes,load-balancer,vms}/
     kubemarine/                           # Kubernetes inventory and installer
     kubernetes/{nginx,ingress-wait,job-wait,manifest-wait}/   # readiness examples of customer1 AWS
-  helmfile/{argocd,istio,kiali,minio,headlamp,traefik}/
+  helmfile/{envoy-gateway,argocd,istio,kiali,minio,headlamp,traefik}/
+  helmfile/envoy-gateway/charts/{entry,route}/   # the entry Gateway and the HTTPRoute of one application
+  helmfile/envoy-gateway/charts/crds-*/          # Gateway API and Envoy Gateway CRDs, written by task envoy-gateway:crds
+  helmfile/envoy-gateway/crds.yaml               # pin and split of those CRDs
   helmfile/warm-chart.sh                  # chart download retries (prepare hook of each release)
   helmfile/warm-chart-hook.yaml           # that prepare hook, shared by the releases (bases + inherit)
 stacks/
@@ -147,11 +150,13 @@ customers/customer1/aws/staging.yaml
 | Final `staging.yaml` | stage, environment, CIDRs, workspaces, kubeconfig, and application overrides |
 
 Maps merge by key; lists are replaced as a whole. The final stack overrides imported values.
-Customer2 imports network, kubernetes, and five Helmfile components, without Nexus or ALB.
+Customer2 imports network, kubernetes, and six Helmfile components (envoy-gateway with the istio option of the entry,
+and the five applications), without Nexus or ALB.
 It has separate CIDRs, workspaces, and kubeconfig. Its deployment is sequential; its applies have no `-auto-approve`,
 so `task lab:deploy` approves them and a direct `atmos workflow` run asks. Its `destroy-staging` removes the Helm
-releases in the reverse order, then Kubernetes and the network; its destroy steps pass `-auto-approve`, so a direct run
-does not ask.
+releases in the reverse order (applications, istio, envoy-gateway; the kiali release deletes its Kiali instance on
+uninstall), then Kubernetes and the network; its destroy steps pass `-auto-approve`, so a direct run does not ask.
+`destroy-infra` removes the network of a stack without a cluster.
 
 ### Inheritance versus execution dependencies
 
@@ -263,11 +268,14 @@ stacks/catalog/helmfile/argocd.yaml: vars.values
 The Helmfile template selects the chart repository, version, release, namespace, and values files.
 The values template serializes `.Values.values` for the chart. Stack values describe a deployment;
 the component defines how those settings reach the chart. For example, the Argo CD catalog defaults to one replica
-and ClusterIP; customer1 overrides these to two replicas and NodePort. Chart versions use `.Values.chart_version`.
+and ClusterIP; customer1 overrides the replicas to two. Chart versions use `.Values.chart_version`.
 
 Istio contains base and istiod releases and a separate `base_values` block.
 MinIO contains minio and minio-bucket releases and a separate `bucket_values` block.
-Helmfile `needs` orders these releases. The workflow orders components: Istio → Argo CD → Kiali → MinIO → Headlamp.
+Helmfile `needs` orders these releases. The workflow orders components: envoy-gateway → Istio → Argo CD → Kiali → MinIO → Headlamp.
+The envoy-gateway catalog also sets the `route` var of the consoles and traefik: each then installs an `<app>-route`
+release (an HTTPRoute from the Gateway `ingress/entry`) after the application; see
+[Ingress entry](deployment.md#ingress-entry).
 
 ### Where Helm settings live
 
@@ -290,7 +298,7 @@ defaults itself. To find those defaults, open the matching file in `stacks/catal
 Istio and MinIO have additional values templates for their multiple releases, as described above.
 
 For a concrete existing override, the [customer1 AWS staging manifest](../stacks/customers/customer1/aws/staging.yaml)
-sets Argo CD server replicas to two and its Service type to NodePort under
+sets Argo CD server replicas to two under
 `components.helmfile.argocd.vars.values.server`. The [shared Argo CD catalog](../stacks/catalog/helmfile/argocd.yaml)
 supplies one replica and ClusterIP by default. Atmos merges these maps before Helmfile runs.
 To change Kiali for only one customer/environment, use the equivalent
@@ -337,8 +345,6 @@ at **`components.helmfile.kiali.vars.values.cr`**. There is currently no separat
 | `values.cr.namespace` | `istio-system`: namespace of the Custom Resource and managed Kiali instance |
 | `values.cr.spec.auth.strategy` | `anonymous`: laboratory authentication setting |
 | `values.cr.spec.deployment.view_only_mode` | `true`: Kiali UI uses view-only mode |
-| `values.cr.spec.deployment.service_type` | `NodePort`: type of the managed Kiali Service |
-| `values.cr.spec.server.node_port` | `30081`: Kiali HTTP NodePort |
 | `values.cr.spec.server.web_root` | `/`: web root |
 | `values.cr.spec.external_services` | Prometheus, Grafana, and tracing are disabled in the shared laboratory configuration |
 

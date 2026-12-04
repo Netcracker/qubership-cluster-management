@@ -10,10 +10,10 @@ The PNG files provide previews without a diagram editor.
 
 | Page | Contents | Preview |
 |---|---|---|
-| 01 — AWS architecture | Browser, Floci, ALB host rules, NodePorts, Kubernetes applications, and separate Nexus access | [page-01.png](page-01.png) |
+| 01 — AWS architecture | Browser, Floci, the ALB target group of the entry Gateway, HTTPRoutes, Kubernetes applications, and separate Nexus access | [page-01.png](page-01.png) |
 | 02 — AWS workflows | Sequential infrastructure/access, parallel Nexus/platform branches, OpenTofu-managed readiness in one apply, and parallel destroy | [page-02.png](page-02.png) |
 | 03 — Files and data | Atmos discovery, explicit imports, catalogs, stack overrides, component implementations, state outputs, and Helm values | [page-03.png](page-03.png) |
-| 04 — AWS ports and access | Route files, rule priorities, health checks, security groups, Secret usage, and Headlamp RBAC | [page-04.png](page-04.png) |
+| 04 — AWS ports and access | The entry target group, the HTTPRoutes of the consoles, health checks, security groups, Secret usage, and Headlamp RBAC | [page-04.png](page-04.png) |
 | 05 — Azure local environment | Separate emulator startup, access preparation, deployment/destruction, port forwarding, and emulator limitations | [page-05.png](page-05.png) |
 
 ## Scope and source files

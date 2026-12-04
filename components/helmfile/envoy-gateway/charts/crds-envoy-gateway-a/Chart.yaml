@@ -1,0 +1,6 @@
+apiVersion: v2
+name: crds-envoy-gateway-a
+description: CRDs vendored from gateway-crds-helm by task envoy-gateway:crds; do not edit
+type: application
+version: 1.10.0
+appVersion: 1.10.0

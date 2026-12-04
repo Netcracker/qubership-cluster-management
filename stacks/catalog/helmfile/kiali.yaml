@@ -21,11 +21,9 @@
                   "strategy": "anonymous"
                 },
                 "deployment": {
-                  "view_only_mode": true,
-                  "service_type": "NodePort"
+                  "view_only_mode": true
                 },
                 "server": {
-                  "node_port": 30081,
                   "web_root": "/"
                 },
                 "external_services": {

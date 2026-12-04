@@ -1,0 +1,7 @@
+# Gateway the route attaches to (charts/entry); its namespace must list the namespace of this release.
+gateway:
+  name: entry
+  namespace: ingress
+hostnames: []
+service: ""
+port: 80

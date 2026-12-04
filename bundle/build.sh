@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Downloads everything listed in bundle/manifest.yaml into one directory that bundle/load.sh uploads into Nexus.
 # Needs Internet, curl, helm, crane and yq (all in the tools image). Re-running skips what is already there.
+# Not Task: it walks the manifest entries with a per-entry skip, retry and digest check, which Task cannot loop over.
 # Usually started as `task bundle` from the host, which then builds the node packages (apt/): `task bundle:apt`.
 #   BUNDLE_DIR       output directory (default .local-runtime/bundle)
 #   BUNDLE_MANIFEST  manifest to read (default bundle/manifest.yaml)
@@ -28,10 +29,16 @@ printf 'OS_IMAGE=%s\nOS_PACKAGES=%s\n' "$(m .os.image)" "$(m '.os.packages | joi
 
 echo 'Helm charts'
 mkdir -p "$out/charts"
-m '.charts[] | .chart + " " + .version + " " + .repository' | while read -r chart version repository; do
-    [[ -s $out/charts/$chart-$version.tgz ]] ||
-        helm pull "$chart" --repo "$repository" --version "$version" --destination "$out/charts"
-done
+# An OCI chart is pulled by version and digest (helm fails on a digest mismatch); the others from their repository.
+m '.charts[] | .chart + " " + .version + " " + .repository + " " + (.digest // "-")' |
+    while read -r chart version repository digest; do
+        [[ -s $out/charts/$chart-$version.tgz ]] && continue
+        if [[ $repository == oci://* ]]; then
+            helm pull "$repository/$chart:$version@$digest" --destination "$out/charts"
+        else
+            helm pull "$chart" --repo "$repository" --version "$version" --destination "$out/charts"
+        fi
+    done
 helm repo index "$out/charts"
 
 echo 'Images'

@@ -52,11 +52,10 @@ mock_provider "kubernetes" {
 }
 
 variables {
-  stage              = "staging"
-  environment        = "t-s"
-  vpc_id             = "vpc-1"
-  subnet_ids         = { a = "subnet-a", b = "subnet-b" }
-  headlamp_node_port = 30090
+  stage       = "staging"
+  environment = "t-s"
+  vpc_id      = "vpc-1"
+  subnet_ids  = { a = "subnet-a", b = "subnet-b" }
 }
 
 run "defaults_keep_one_public_http_rule" {
@@ -118,4 +117,13 @@ run "internal_with_every_address_fails" {
     internal = true
   }
   expect_failures = [aws_lb.argocd]
+}
+
+run "missing_entry_service_fails" {
+  command = plan
+  override_data {
+    target = data.kubernetes_service_v1.entry
+    values = { spec = [] }
+  }
+  expect_failures = [data.kubernetes_service_v1.entry]
 }
