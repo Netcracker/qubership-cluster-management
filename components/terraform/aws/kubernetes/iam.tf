@@ -1,4 +1,6 @@
 resource "aws_iam_role" "cluster" {
+  count = local.create_cluster ? 1 : 0
+
   name = "${var.environment}-eks-cluster"
 
   assume_role_policy = jsonencode({
@@ -20,7 +22,9 @@ resource "aws_iam_role" "cluster" {
 
 
 resource "aws_iam_role_policy_attachment" "cluster" {
-  role       = aws_iam_role.cluster.name
+  count = local.create_cluster ? 1 : 0
+
+  role       = aws_iam_role.cluster[0].name
   policy_arn = "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"
 }
 

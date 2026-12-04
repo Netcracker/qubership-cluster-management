@@ -297,3 +297,14 @@ variable "user_data" {
   type        = string
   default     = null
 }
+
+variable "security_group_ids" {
+  description = "IDs of existing security groups of the VMs; null creates its own security group and rules, a list uses exactly these groups and creates no security group and no rule. Set at installation. Setting it on an applied stack that created the security group plans its deletion; run `task test:upgrade-plan STRICT=true` first."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition     = var.security_group_ids == null ? true : (length(var.security_group_ids) > 0 && alltrue([for id in var.security_group_ids : can(regex("^sg-[0-9a-f]+$", id))]))
+    error_message = "security_group_ids must be null or a non-empty list of IDs matching ^sg-[0-9a-f]+$ (an empty string is not allowed)."
+  }
+}

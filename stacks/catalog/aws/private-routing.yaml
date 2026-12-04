@@ -1,0 +1,10 @@
+# Private-routing profile: the VPC has no Internet gateway and no public route table.
+# Import it after catalog/aws/network.yaml. The stack must set `public: false` on every subnet (a public subnet has no
+# route to take without the gateway); the nodes then need outbound access through the owner's network (a transit
+# gateway or NAT) or the offline bundle for images and charts. Combine it with catalog/aws/private-network.yaml, which
+# adds the VPC endpoints for the AWS APIs.
+components:
+  terraform:
+    network:
+      vars:
+        create_internet_gateway: false

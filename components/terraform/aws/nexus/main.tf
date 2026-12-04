@@ -1,4 +1,11 @@
+locals {
+  # Null creates the Nexus security group and rules; a list uses those groups and creates none.
+  own_security_group = var.security_group_ids == null
+}
+
 resource "aws_security_group" "nexus" {
+  count = local.own_security_group ? 1 : 0
+
   name        = "${var.environment}-nexus"
   description = "Network access for the Nexus instance"
   vpc_id      = var.vpc_id
@@ -7,7 +14,9 @@ resource "aws_security_group" "nexus" {
 # Accepted until 2027-02-17 (baseline of the quality gate): Nexus reaches upstream mirrors; restrict once the offline network model is fixed.
 #trivy:ignore:AWS-0104:exp:2027-02-17
 resource "aws_vpc_security_group_egress_rule" "outbound" {
-  security_group_id = aws_security_group.nexus.id
+  count = local.own_security_group ? 1 : 0
+
+  security_group_id = aws_security_group.nexus[0].id
 
   ip_protocol = "-1"
   cidr_ipv4   = "0.0.0.0/0"
@@ -18,7 +27,7 @@ resource "aws_instance" "nexus" {
   instance_type = var.instance_type
   subnet_id     = var.subnet_id
 
-  vpc_security_group_ids = [aws_security_group.nexus.id]
+  vpc_security_group_ids = local.own_security_group ? [aws_security_group.nexus[0].id] : var.security_group_ids
 
   # IMDSv2 only: a token is required for the instance metadata (SSRF cannot read the instance role credentials).
   metadata_options {
@@ -52,11 +61,14 @@ resource "aws_instance" "nexus" {
 }
 
 
+# The key of each rule is its CIDR. The default list keeps today's single rule open to the Internet.
 resource "aws_vpc_security_group_ingress_rule" "nexus_http" {
-  security_group_id = aws_security_group.nexus.id
+  for_each = local.own_security_group ? toset(var.allowed_cidrs) : toset([])
+
+  security_group_id = aws_security_group.nexus[0].id
 
   ip_protocol = "tcp"
   from_port   = 8081
   to_port     = 8081
-  cidr_ipv4   = "0.0.0.0/0"
+  cidr_ipv4   = each.key
 }

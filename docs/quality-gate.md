@@ -25,7 +25,7 @@ script; a container killed with SIGKILL leaves loop devices attached (`losetup -
 current customer and cloud) plans one component of an already applied stack with the current module code and fails if
 any managed resource would be anything but created, updated or left unchanged: a delete, a replace, a forget and an
 input that is not a plan or an errored plan all fail. It prints the offending addresses with their actions, and on
-success the number of resources to create, update and leave unchanged. It is **not part of `task test`**: it needs an
+success the number of resources to create, update and leave unchanged. With `STRICT=true` only resources left unchanged pass (a create or update fails too), and an output may only be unchanged or new. It is **not part of `task test`**: it needs an
 applied stack and cloud access. The command runs in the tools container (the operator task `upgrade-plan` of
 `local/Taskfile.yml`), which receives only the host variables listed in `TOOLS_ENV` of the `Taskfile.yml` (for example
 `AWS_PROFILE`). With such credentials the host task is enough. For credentials kept in the stack secrets (any cloud),

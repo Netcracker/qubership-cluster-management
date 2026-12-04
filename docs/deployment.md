@@ -189,3 +189,60 @@ checks it); copies, not a symlink, because a Windows checkout without `core.syml
 | AWS | Provider `default_tags`; the EC2 root volumes explicitly (`root_block_device.tags`) | None |
 | GCP | Provider `default_labels`; the GKE node VMs and disks through `node_config.resource_labels` (updated in place); the VM boot disks through `boot_disk.initialize_params.labels` | Boot disks of VMs that existed before the labels: `initialize_params` is ForceNew, so the labels are ignored on existing VMs (`ignore_changes`) instead of recreating them |
 | Azure | `tags` on each taggable resource; the AKS node pool (`default_node_pool.tags`: the scale set and its instances); the cluster tags reach the node resource group and the resources AKS creates there (load balancer, public IPs, NSG, route table, identities) | OS disks of the VMs (`os_disk` has no tags, and VM tags are not copied to the disk) and of the AKS nodes. Cover them with Azure Cost Management tag inheritance (subscription or resource group tags applied to the cost records) |
+
+## Existing infrastructure (AWS)
+
+Use this mode when the account owner creates the network, the EKS cluster, IAM roles, KMS keys and security groups.
+The components read these resources and create none of them. The example stack is
+[staging-existing.yaml](../stacks/customers/customer1/aws/staging-existing.yaml).
+
+| The owner provides | Stack input | Component |
+|---|---|---|
+| VPC and subnets | `existing_vpc_id`, `existing_subnet_ids` (subnet key to subnet ID) | `network` |
+| EKS cluster | `existing_cluster_name` | `kubernetes` |
+| IRSA roles, one per key of `irsa_roles` | `irsa_role_arns` (key to role ARN) | `kubernetes` |
+| Node IAM role | `node_role_arn` | `kubernetes` |
+| Extra security groups of the nodes | `node_security_group_ids` | `kubernetes` |
+| KMS key of the node volumes | `kms_key_id` | `kubernetes` |
+| Security groups of the VMs and Nexus | `security_group_ids` | `vms`, `nexus` |
+| Add-ons installed by the owner | `addons.<name>.enabled: false` | `kubernetes` |
+
+Rules:
+
+- The cluster, its OIDC provider and its secrets encryption stay with the owner.
+  The trust policy of every IRSA role names the cluster OIDC provider and the namespace and service account
+  from the matching `irsa_roles` entry.
+- An IRSA role is never created for an existing cluster unless `create_irsa_roles = true`. With `irsa_enabled`, a
+  key of `irsa_roles` without an ARN in `irsa_role_arns` fails the plan. With `irsa_enabled`, the cluster OIDC provider is
+  still read, so the identity needs IAM read access and the provider must exist.
+- The node role is not created either, unless `create_node_role = true`: with `node_groups`, set `node_role_arn`
+  or the plan fails. `irsa_permissions_boundary` sets a permissions boundary on every IAM role the component creates.
+- An omitted `kms_key_id` means the AWS managed EBS key (`alias/aws/ebs`).
+- `local_endpoint` is for the lab only: it creates a lab IAM user and an admin access entry, also on an existing
+  cluster. Real stacks leave it null.
+- `access_entries` need a cluster whose authentication mode includes API.
+- Set these inputs when the stack is installed. On a stack that created its own VPC or cluster, they plan its
+  deletion, and the node inputs replace the launch templates. Check first with
+  `task test:upgrade-plan STACK=<stack> COMPONENT=<component> STRICT=true`.
+- The plan fails if a stack with `existing_vpc_id` sets `vpc_endpoints`, so do not import
+  [private-network.yaml](../stacks/catalog/aws/private-network.yaml) into it. The owner creates the endpoints that
+  private nodes need; that fragment lists them.
+- Limitation: this mode has no load balancer path yet. Reach the UIs with `kubectl port-forward`.
+
+## Private network profile (AWS)
+
+The defaults stay as they are: subnets are public unless the stack sets `public: false`, the VPC has an Internet
+gateway, and the ALB is internet-facing.
+A private network is built from three optional catalog fragments imported by the stack:
+
+| Fragment | Effect | The stack also sets |
+|---|---|---|
+| [private-network.yaml](../stacks/catalog/aws/private-network.yaml) | VPC endpoints for ECR, S3, STS, EC2, load balancing and logs | |
+| [private-routing.yaml](../stacks/catalog/aws/private-routing.yaml) | No Internet gateway | `public: false` on every subnet |
+| [private-load-balancer.yaml](../stacks/catalog/aws/private-load-balancer.yaml) | Internal ALB | `ingress_cidrs` |
+
+Without the gateway, nodes and VMs have no route to the Internet. Give them egress through the network
+of the organization, or use the offline bundle for images and charts.
+A private stack leaves `public_access_cidrs` empty, so the EKS API endpoint is private. An internal ALB fails the
+plan while `ingress_cidrs` still holds `0.0.0.0/0`.
+The example stack is [staging-private.yaml](../stacks/customers/customer1/aws/staging-private.yaml).

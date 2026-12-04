@@ -1,0 +1,62 @@
+# Lab stack customer1-aws-staging-private (task lab:deploy STAGE=staging-private): no Internet gateway, private
+# subnets, internal load balancer. Helm releases for the load balancer; task lab:assert:private checks the result.
+workflows:
+  deploy-staging-private:
+    description: Deploy the private-network lab stack
+    stack: customer1-aws-staging-private
+    steps:
+      - name: network
+        command: terraform apply network -auto-approve
+      - name: plan-kubernetes
+        command: terraform plan kubernetes -input=false
+      - name: kubernetes
+        command: terraform apply kubernetes --from-plan -input=false -auto-approve
+      - name: access
+        type: shell
+        command: task -d local prepare STACK=customer1-aws-staging-private
+      - name: nexus
+        command: terraform apply nexus -input=false -auto-approve
+      - name: istio
+        command: helmfile apply istio
+      - name: argocd
+        command: helmfile apply argocd
+      - name: kiali
+        command: helmfile apply kiali
+      - name: minio
+        command: helmfile apply minio
+      - name: headlamp
+        command: helmfile apply headlamp
+      - name: plan-load-balancer
+        command: terraform plan load-balancer -input=false
+      - name: load-balancer
+        command: terraform apply load-balancer --from-plan -input=false -auto-approve
+  destroy-staging-private:
+    description: Destroy the private-network lab stack
+    stack: customer1-aws-staging-private
+    steps:
+      - name: load-balancer
+        command: terraform destroy load-balancer -auto-approve
+      - name: headlamp
+        command: helmfile destroy headlamp
+      - name: minio
+        command: helmfile destroy minio
+      - name: kiali
+        command: helmfile destroy kiali
+      - name: argocd
+        command: helmfile destroy argocd
+      - name: istio
+        command: helmfile destroy istio
+      - name: nexus
+        command: terraform destroy nexus -auto-approve -var=nexus_wait_for_ready=false
+      - name: kubernetes
+        command: terraform destroy kubernetes -auto-approve
+      - name: network
+        command: terraform destroy network -auto-approve
+  destroy-infra:
+    description: Remove Nexus and the network of a stack without a cluster (task lab:destroy runs it when the state holds none)
+    stack: customer1-aws-staging-private
+    steps:
+      - name: nexus
+        command: terraform destroy nexus -auto-approve -var=nexus_wait_for_ready=false
+      - name: network
+        command: terraform destroy network -auto-approve
