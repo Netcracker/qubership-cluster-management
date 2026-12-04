@@ -43,8 +43,17 @@ components:
         ports: [22, 80, 443, 6443]
         allowed_cidrs: [!terraform.state network vpc_cidr]
         vms:
-          control-plane-1: { roles: [control-plane], instance_type: m5.xlarge, subnet: a }
-          control-plane-2: { roles: [control-plane], instance_type: m5.xlarge, subnet: b }
-          control-plane-3: { roles: [control-plane], instance_type: m5.xlarge, subnet: a }
+          control-plane-1:
+            roles: [control-plane]
+            instance_type: m5.xlarge
+            subnet: a
+          control-plane-2:
+            roles: [control-plane]
+            instance_type: m5.xlarge
+            subnet: b
+          control-plane-3:
+            roles: [control-plane]
+            instance_type: m5.xlarge
+            subnet: a
           worker-1: { roles: [worker], instance_type: m5.xlarge, subnet: a }
           worker-2: { roles: [worker], instance_type: m5.xlarge, subnet: b }

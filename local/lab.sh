@@ -272,6 +272,69 @@ cmd_nexus_load() {
     NEXUS_URL=http://$NEXUS:8081 bash bundle/load.sh
 }
 
+# The data disks of the node VM group (its `disks` output, read through the kubemarine settings) as JSON. The state
+# must agree with what the vms component declares: for every node the sorted list of disk key and mount path (disks
+# with a mount path only) is the same, and the state has no other nodes. Otherwise (vms not applied since a change,
+# or a state Atmos cannot determine) the step stops: Kubemarine must not install onto the root disk because a state
+# read failed. A VM's own data_disks map replaces the group map, it does not merge; the node name is the key of the
+# vms map.
+vm_disks() {
+    local value state declared problems
+    value=$(atmos describe component kubemarine -s "$1" --query \
+        '(.settings.vm_disks | select(tag == "!!map") | to_json(0)) // (.settings.vm_disks | tag)') ||
+        die "Cannot describe kubemarine for stack $1."
+    case $value in
+        '{'*) state=$value ;;
+        '!!null') state='{}' ;;
+        *) die "Cannot read the data disks of the vms component of stack $1 (got $value): is vms applied?" ;;
+    esac
+    declared=$(atmos describe component vms -s "$1" --process-functions=false -f json |
+        jq -c '(.vars.data_disks // {}) as $group | (.vars.vms // {}) | map_values(
+            [(.data_disks // $group) | to_entries[] | select(.value.mount_path != null)
+                | .key + " " + .value.mount_path] | sort)') ||
+        die "Cannot describe vms for stack $1."
+    problems=$(jq -nr --argjson d "$declared" --argjson s "$state" --argjson n "$NODES" '
+        ($n | map(.name)) as $names
+        | ($s | to_entries | map(select(.key | IN($names[]) | not) | .key)) as $extra
+        | ($s | map_values([.[] | select(.mount_path != null) | .key + " " + .mount_path] | sort)) as $have
+        | [$names[] | select(($d[.] // []) != ($have[.] // []))] as $diff
+        | [$d | to_entries[] | select((.value | length) > 0 and (.key | IN($names[]) | not)) | .key] as $unknown
+        | ($extra + $diff + $unknown) | unique | join(", ")') ||
+        die "Cannot compare the data disks of stack $1 with its state."
+    [[ -z $problems ]] ||
+        die "Data disks declared by vms of stack $1 differ from its state (nodes: $problems): apply vms first."
+    echo "$state"
+}
+
+# Before kubemarine: format and mount the data disks of every node (bundle/vm-disks.sh as root, through the jump host).
+# A stack without data disks (it does not import catalog/kubemarine/<cloud>-vms-data-disks) ends here with exit 0 and
+# one line per node. VM_DISKS_REUSE=1 lets the script mount a disk labelled qcm-data that holds data of an earlier
+# install (docs/vm-installation.md); only "" and 1 are accepted, and the value is passed to the script on the node.
+cmd_vm_disks() {
+    local stack=$1 disks nodes list arg name address reuse=${VM_DISKS_REUSE:-}; local -a args; check_stack "$stack"
+    [[ -z $reuse || $reuse == 1 ]] || die 'VM_DISKS_REUSE must be empty or 1.'
+    vm_context "$stack"; ssh_setup "$stack"
+    [[ -n $NODES ]] || die "Stack $stack has no nodes yet: apply vms first."
+    disks=$(vm_disks "$stack")
+    nodes=$(jq -r '.[] | [.name, .internal_address] | @tsv' <<<"$NODES") || die "Cannot read the nodes of stack $stack."
+    while IFS=$'\t' read -r name address; do
+        # Device and mount path of each disk that has a mount path, as arguments of the script (checked here too:
+        # they pass through the remote shell unquoted).
+        list=$(jq -r --arg n "$name" '.[$n] // [] | .[] | select(.mount_path != null) | .device, .mount_path' \
+            <<<"$disks") || die "Cannot read the data disks of $name."
+        args=()
+        [[ -z $list ]] || mapfile -t args <<<"$list"
+        if ((${#args[@]} == 0)); then echo "No data disks to mount on $name."; continue; fi
+        for arg in "${args[@]}"; do
+            [[ $arg =~ ^/[A-Za-z0-9/._-]+$ ]] || die "Unexpected device or mount path for $name: $arg"
+        done
+        # stdin from /dev/null: ssh would otherwise read the node list of this loop.
+        wait_for "SSH on $name $address" 300 quiet through_jump "$address" true </dev/null
+        echo "Data disks of $name ($address):"
+        through_jump "$address" sudo env "VM_DISKS_REUSE=$reuse" bash -s -- "${args[@]}" <bundle/vm-disks.sh
+    done <<<"$nodes"
+}
+
 # A shell or a command on a private VM (Nexus, a node) through the jump host.
 cmd_ssh() {
     local stack=$1 host=${2:-}; check_stack "$stack"
@@ -337,6 +400,7 @@ case ${1:-} in
     tunnel) cmd_tunnel "${2:-}" ;;
     nexus-install) cmd_nexus_install "${2:-}" ;;
     nexus-load) cmd_nexus_load "${2:-}" ;;
+    vm-disks) cmd_vm_disks "${2:-}" ;;
     prepare-vms) cmd_prepare_vms "${2:-}" ;;
     ssh) shift; cmd_ssh "$@" ;;
     console) shift; cmd_console "$@" ;;
@@ -351,6 +415,7 @@ VM installation (docs/vm-installation.md); SSH commands need the stack secrets (
   tunnel STACK           SOCKS proxy through the jump host into the private network
   nexus-install STACK    copy Nexus from the bundle to its VM through the jump host and start it
   nexus-load STACK       create the Nexus repositories and upload the bundle (through the tunnel)
+  vm-disks STACK         before kubemarine: format and mount the data disks of the nodes (bundle/vm-disks.sh)
   prepare-vms STACK      after kubemarine: kubeconfig from the control plane, API through the tunnel
   ssh STACK ADDRESS [CMD] shell or command on a private VM through the jump host
 Run logs (parts of task -d local logs:run, which collects and uploads the archive):

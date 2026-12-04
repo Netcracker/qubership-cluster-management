@@ -52,16 +52,25 @@ resource "aws_instance" "vm" {
 
   vpc_security_group_ids = [aws_security_group.main.id]
 
-  # IMDSv2 only. Hop limit 2: pods on the Kubernetes nodes reach the metadata through the node's network namespace.
+  private_ip           = each.value.private_ip
+  iam_instance_profile = var.iam_instance_profile
+  # user_data_replace_on_change stays unset: a change stops and starts the VM instead of replacing it.
+  user_data = var.user_data
+
+  # IMDSv2 only. Hop limit 2 lets pods without host networking reach the metadata; see `metadata_hop_limit`.
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
-    http_put_response_hop_limit = 2
+    http_put_response_hop_limit = var.metadata_hop_limit
   }
 
   root_block_device {
     encrypted   = true
     volume_size = each.value.volume_size
+    # Null keeps today's behaviour: the type, IOPS and throughput come from the machine image.
+    volume_type = var.root_volume_type
+    iops        = var.root_iops
+    throughput  = var.root_throughput
     # default_tags do not reach the root volume.
     tags = local.cost_tags
   }
@@ -74,4 +83,19 @@ resource "aws_instance" "vm" {
   depends_on = [
     aws_vpc_security_group_egress_rule.outbound
   ]
+
+  lifecycle {
+    precondition {
+      condition     = (var.root_iops == null && var.root_throughput == null) || var.root_volume_type != null
+      error_message = "root_iops and root_throughput need root_volume_type."
+    }
+    precondition {
+      condition     = var.root_iops == null || contains(["gp3", "io1", "io2"], coalesce(var.root_volume_type, "gp3"))
+      error_message = "root_iops is allowed only for the types gp3, io1 and io2."
+    }
+    precondition {
+      condition     = var.root_throughput == null || var.root_volume_type == "gp3"
+      error_message = "root_throughput is allowed only for the type gp3."
+    }
+  }
 }

@@ -35,6 +35,8 @@ vars:
   # Small helper containers (cache warm-up, lab:release, local/lab-env.sh gets it as QCM_ALPINE_IMAGE). Keep the
   # digest of local/lab/Dockerfile, which Dependabot updates.
   ALPINE_IMAGE: alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+  # The base of the tools image (Dockerfile); test:vm-disks runs the node script on it.
+  UBUNTU_IMAGE: ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8
   # The tools container image: the local dev build by default; CI passes the image it built or published, which is not rebuilt.
   IMAGE: '{{.QCM_TOOLS_IMAGE | default .DEV_IMAGE}}'
   # One tools container (and Compose project) per checkout: a second checkout or worktree gets its own.
@@ -247,6 +249,7 @@ tasks:
       - task: test:scripts
       - task: test:ops
       - task: test:docs
+      - task: test:upgrade-plan-filter
 
   test:stacks:
     desc: 'Validate the Atmos stacks; every dependencies.components entry names a component of the same stack'
@@ -404,6 +407,60 @@ tasks:
         grep -qF '| `job-wait` | `dependencies.components` | `nginx` (terraform component) |' '{{.COPY}}/{{.DEP_MODULE}}/README.md' &&
         grep -qF '| every instance | `vars.kubeconfig_path` | the Kubernetes cluster of the stack' '{{.COPY}}/{{.DEP_MODULE}}/README.md' ||
         { echo "test:docs: the generated table misses the catalog dependency or the cluster row"; exit 1; }; echo "test:docs: ok"
+
+  test:vm-disks:
+    desc: 'bundle/vm-disks.sh on loop devices in a throwaway privileged container: format, re-run, and every refusal'
+    cmds:
+      - >-
+        docker run --rm --privileged -v {{printf "%s/bundle:/bundle:ro" .ROOT_DIR | shellQuote}} {{.UBUNTU_IMAGE}}
+        bash /bundle/vm-disks-test.sh
+
+  test:upgrade-plan-filter:
+    # Fixtures in taskfiles/testdata/upgrade-plan.
+    desc: 'taskfiles/upgrade-plan.jq passes a plan without deletions and fails on a delete, replace, forget and on input that is not a plan'
+    deps: [tools:up]
+    vars:
+      DIR: taskfiles/testdata/upgrade-plan
+    cmds:
+      # Must exit 0.
+      - for: [ok, data-delete, empty]
+        cmd: >-
+          {{.X}} jq -r -f taskfiles/upgrade-plan.jq {{.DIR}}/{{.ITEM}}.json >/dev/null
+          || { rc=$?; echo "test:upgrade-plan-filter: {{.ITEM}}.json must pass, exit code $rc"; exit 1; }
+      # Must exit exactly 1 and name the offending address (or the validation message) on stderr; item is fixture=expected text.
+      - for:
+          - 'replace=would delete or replace:'
+          - 'replace=aws_instance.b: delete,create'
+          - 'delete=would delete or replace:'
+          - 'delete=aws_ebs_volume.d: delete'
+          - 'forget=would forget (drop from state, keep the resource):'
+          - 'forget=aws_instance.f: forget'
+          - 'create-forget=would forget (drop from state, keep the resource):'
+          - 'create-forget=aws_instance.cf: create,forget'
+          - 'state=not a plan JSON (no planned_values)'
+          - 'errored=the plan errored'
+        cmd: |
+          item='{{.ITEM}}'; name="${item%%=*}"; want="${item#*=}"
+          rc=0
+          err=$({{.X}} jq -r -f taskfiles/upgrade-plan.jq {{.DIR}}/"$name".json 2>&1 >/dev/null) || rc=$?
+          [ "$rc" -eq 1 ] || { echo "test:upgrade-plan-filter: $name.json must exit 1, exit code $rc: $err"; exit 1; }
+          printf '%s' "$err" | grep -qF -- "$want" || { echo "test:upgrade-plan-filter: $name.json: stderr lacks '$want': $err"; exit 1; }
+
+  test:upgrade-plan:
+    desc: 'Plan COMPONENT of an applied STACK (default {{.STACK}}) with the current code; fails on a delete, replace or forget'
+    requires:
+      vars: [COMPONENT]
+    deps: [tools:up]
+    preconditions:
+      - sh: '{{if regexMatch "^[a-z0-9]+(-[a-z0-9]+)*$" .STACK}}true{{else}}false{{end}}'
+        msg: 'Invalid stack name: {{.STACK}}'
+      - sh: '{{if regexMatch "^[a-z0-9]+(-[a-z0-9]+)*$" .COMPONENT}}true{{else}}false{{end}}'
+        msg: 'Invalid component name: {{.COMPONENT}}'
+    cmds:
+      # Not part of `task test` (needs an applied stack and cloud access). Runs the operator task upgrade-plan
+      # (local/Taskfile.yml); the tools container gets only the TOOLS_ENV variables, for stack secrets see
+      # docs/quality-gate.md.
+      - '{{.X}} task -d local upgrade-plan STACK={{.STACK | shellQuote}} COMPONENT={{.COMPONENT | shellQuote}}'
 
   test:render:
     desc: 'Render the Helmfile components of STACK (default {{.STACK}}) without applying them'

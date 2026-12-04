@@ -1,0 +1,5 @@
+{"format_version":"1.2","planned_values":{},"resource_changes":[
+{"address":"aws_instance.a","mode":"managed","change":{"actions":["no-op"]}},
+{"address":"aws_instance.b","mode":"managed","change":{"actions":["update"]}},
+{"address":"aws_instance.c","mode":"managed","change":{"actions":["create"]}},
+{"address":"data.aws_ami.x","mode":"data","change":{"actions":["read"]}}]}

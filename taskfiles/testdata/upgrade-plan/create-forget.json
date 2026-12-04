@@ -1,0 +1,2 @@
+{"format_version":"1.2","planned_values":{},"resource_changes":[
+{"address":"aws_instance.cf","mode":"managed","change":{"actions":["create","forget"]}}]}

@@ -8,6 +8,8 @@ components:
         component: kubemarine
       settings:
         tunnel_port: 1080
+        # Data disks of the nodes (`disks` output of the node group) for `task -d local vms:disks`.
+        vm_disks: !terraform.state vms .disks
       vars:
         nodes: !terraform.state vms .vms
         jump_host: !terraform.state jump-host '.vms[0]'

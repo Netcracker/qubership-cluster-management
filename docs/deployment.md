@@ -64,6 +64,29 @@ deletion_protection=true is enabled by default. Network provisioning enables Com
 and does not disable them during resource deletion.
 workflows/gcp.yaml contains an infrastructure workflow; its real deployment has not been verified.
 
+## Virtual machines
+
+The VM modules [aws/vms](../components/terraform/aws/vms/README.md), [azure/vms](../components/terraform/azure/vms/README.md)
+and [gcp/vms](../components/terraform/gcp/vms/README.md) let each VM group set data disks, an identity (instance
+profile, managed identity or service account), fixed private IPs and root disk settings. The Kubemarine catalogs use the
+data disks for etcd and containerd when the stack imports the `-data-disks` fragment of its cloud (opt-in);
+[Data disks](vm-installation.md#data-disks) describes how they are prepared on the nodes.
+
+An identity is optional. If you set one, every pod on the VM can use its permissions through the metadata
+service, not only the node's own processes. On AWS, set `metadata_hop_limit` to 1 if pods do not need the
+metadata service; on Azure and GCP, give the identity only the roles that every pod on the node may have.
+
+Every new input defaults to what existing VMs have, and the node catalogs declare no data disks, so an upgrade plan of
+an existing stack that does not import a fragment changes nothing. `task test:upgrade-plan STACK=<stack> COMPONENT=vms`
+checks that the plan deletes, replaces or forgets nothing (creates are allowed; see the [quality gate](quality-gate.md)). Settings that replace a VM or a disk are listed in each component README.
+
+### Known gaps
+
+- Windows VMs are not supported. The modules expect Linux images with SSH key access, and the disk step supports Linux
+  only.
+- GCP VMs are not backed up yet. AWS and Azure VMs are covered by [Backup](#backup).
+- Azure Ultra Disk and Premium SSD v2 data disks are not supported. They need zonal VMs and other attachment settings.
+
 ## Backup
 
 VMs that hold state (Nexus and the Kubemarine node groups, not the jump host) are backed up by the cloud's backup service. The product

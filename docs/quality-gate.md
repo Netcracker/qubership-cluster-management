@@ -16,6 +16,26 @@ workflow (`.github/workflows/lint.yml`).
 | `lint:yamllint` | Syntax, duplicate keys, indentation of stacks, workflows and CI files (`*.gotmpl` is not plain YAML and is skipped); line length over 160 is a warning only | `.yamllint.yaml` |
 | `lint:pull` | Not part of `task lint`: pulls the three images into the local Docker (see Offline) | `compose.lint.yml` |
 
+**Data-disk step.** `task test:vm-disks` checks [bundle/vm-disks.sh](../bundle/vm-disks.sh) on loop devices in a
+privileged Ubuntu container: blank disks are formatted and mounted, a re-run changes nothing, and every refusal
+(foreign file system, partition table, mounted disk, non-empty path, conflicting `/etc/fstab` line) formats nothing.
+It is **not part of `task test`**: it needs a privileged Docker and attaches loop devices of the host kernel, while
+`task test` must stay safe on any checkout and in CI. Run it on a Docker host you control after a change to the
+script; a container killed with SIGKILL leaves loop devices attached (`losetup -a | grep qcm-`, then `losetup -d`).
+
+**Upgrade plan.** `task test:upgrade-plan STACK=<stack> COMPONENT=<component>` (STACK defaults to the stack of the
+current customer and cloud) plans one component of an already applied stack with the current module code and fails if
+any managed resource would be anything but created, updated or left unchanged: a delete, a replace, a forget and an
+input that is not a plan or an errored plan all fail. It prints the offending addresses with their actions, and on
+success the number of resources to create, update and leave unchanged. It is **not part of `task test`**: it needs an
+applied stack and cloud access. The command runs in the tools container (the operator task `upgrade-plan` of
+`local/Taskfile.yml`), which receives only the host variables listed in `TOOLS_ENV` of the `Taskfile.yml` (for example
+`AWS_PROFILE`). With such credentials the host task is enough. For credentials kept in the stack secrets (any cloud),
+run the operator task under `secrets:exec`:
+`task ops -- secrets:exec STACK=<stack> -- task -d local upgrade-plan STACK=<stack> COMPONENT=<component>`.
+The decision itself, `taskfiles/upgrade-plan.jq`, is tested offline by
+`task test:upgrade-plan-filter`, which is part of `task test`.
+
 **Severity.** HIGH and CRITICAL fail the gate. MEDIUM and LOW are **not reported at all**; `trivy config --severity
 MEDIUM <module>` lists them. Raising the gate to MEDIUM is a separate change.
 

@@ -10,3 +10,20 @@ output "vms" {
     }
   ]
 }
+
+# Per VM the data disks by slot; device is the stable path in the guest on Nitro instances (NVMe).
+output "disks" {
+  description = "Data disks by VM name, sorted by slot: key, slot, mount path and the device path in the guest"
+  value = {
+    for name, disks in local.vm_disks : name => [
+      for slot in sort([for d in values(disks) : format("%02d", d.slot)]) : [
+        for key, d in disks : {
+          key        = key
+          slot       = d.slot
+          mount_path = d.mount_path
+          device     = "/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${replace(aws_ebs_volume.data["${name}/${key}"].id, "-", "")}"
+        } if format("%02d", d.slot) == slot
+      ][0]
+    ]
+  }
+}
