@@ -56,7 +56,7 @@ flowchart LR
 
 | Gate | Who | What |
 |---|---|---|
-| G0 mechanical | the author, before asking for review | `task lint` and `task test` pass, and nothing is left unstaged. The team also runs its own link check and leak scan, which are not part of the repository |
+| G0 mechanical | the author, before asking for review | `task lint` and `task test` pass, and nothing is left unstaged. The leak scan of `task lint` also reads the team's own pattern file (`LEAK_EXTRA_PATTERNS`), and the author checks the links of the changed pages |
 | G1 code review | an Opus reviewer with a fresh context | the diff, a checklist and the G0 log only, never the author's conversation |
 | G2 second review | a reviewer on a different model from the author, with a fresh context | security changes, public pull request texts, and one combined check of all stacked pull requests before each push |
 | G3 end-to-end | a session that runs the lab matrix | `task e2e` per scenario. A run that passed only after a retry is reported as flaky |
