@@ -11,8 +11,9 @@ import:
   - catalog/aws/load-balancer
   - catalog/aws/private-load-balancer
   - catalog/aws/nexus
-  # The load balancer reads the Argo CD, Kiali and MinIO services, and Headlamp has a node port rule: the same
-  # releases as staging.yaml, installed before it.
+  # The load balancer forwards to the node port of the entry Gateway (envoy-gateway), whose routes serve Argo CD,
+  # Kiali, MinIO and Headlamp: the same releases as staging.yaml, installed before it.
+  - catalog/helmfile/envoy-gateway
   - catalog/helmfile/argocd
   - catalog/helmfile/istio
   - catalog/helmfile/kiali
@@ -21,7 +22,7 @@ import:
 vars:
   stage: staging-private
   # Same suffix rule as staging.yaml: Floci names Docker containers and volumes after the environment. Short, because
-  # the load balancer and its target groups carry it in names of at most 32 characters (<environment>-headlamp-ip).
+  # the load balancer and its target groups carry it in names of at most 32 characters (<environment>-argocd-alb).
   environment: 'customer1-prv{{ env "QCM_LAB_SUFFIX" }}'
 env:
   KUBECONFIG: ../../../.local-runtime/kubeconfig-customer1-aws-staging-private.yaml
@@ -39,13 +40,18 @@ components:
             resources:
               requests:
                 memory: 256Mi
+    envoy-gateway:
+      vars:
+        entry:
+          # The load balancer forwards to the node port of the entry; the lab has no cloud load balancer for Services.
+          service:
+            type: NodePort
+          replicas: 1
     argocd:
       vars:
         values:
           server:
             replicas: 2
-            service:
-              type: NodePort
   terraform:
     nexus:
       metadata:

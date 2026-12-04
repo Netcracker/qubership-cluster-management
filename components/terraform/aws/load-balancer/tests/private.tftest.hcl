@@ -52,11 +52,10 @@ mock_provider "kubernetes" {
 }
 
 variables {
-  stage              = "staging"
-  environment        = "t-s"
-  vpc_id             = "vpc-1"
-  subnet_ids         = { a = "subnet-a", b = "subnet-b" }
-  headlamp_node_port = 30090
+  stage       = "staging"
+  environment = "t-s"
+  vpc_id      = "vpc-1"
+  subnet_ids  = { a = "subnet-a", b = "subnet-b" }
 }
 
 run "defaults_keep_one_public_http_rule" {
