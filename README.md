@@ -28,6 +28,7 @@ task e2e                          # local AWS lab: up, deploy, check, destroy, r
 
 `task e2e` deploys a whole lab and takes the longest on its first run, with an empty image cache.
 The other tasks and the tools container: [Devbox, Taskfiles and the tools container](docs/local-development.md#devbox-taskfiles-and-the-tools-container).
+What to run for each case, and in which order: [Lab cheat sheet](docs/local-development.md#lab-cheat-sheet).
 
 ## Documentation
 
