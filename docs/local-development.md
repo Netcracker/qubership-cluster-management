@@ -294,7 +294,8 @@ proxies come from the shell ([proxies](getting-started.md#4-network-access-proxi
 
 | Job | What it runs |
 |---|---|
-| `image` | Builds the tools image and publishes it to GHCR (`<repository>-tools:<commit>`, `latest` on `main`); a fork or Dependabot pull request has no write token, so it builds `task image:release` instead and passes the image on as an artifact |
+| `image-local` | Pull requests from a fork (no write token) and from Renovate (not published before review): builds `task image:release` with a read-only token and passes the image on as an artifact |
+| `image` | All other runs: builds the tools image and publishes it to GHCR (`<repository>-tools:<commit>`, `latest` on `main`); the only job with `packages: write` |
 | `validate` | `task doctor`, then `task test` with that image |
 | `deploy` | `task doctor`, then `task e2e` per matrix entry (customer1 AWS, customer2 AWS, customer1 Azure); on failure `task lab:diagnostics` |
 
@@ -302,6 +303,12 @@ proxies come from the shell ([proxies](getting-started.md#4-network-access-proxi
 
 `Bundle` ([bundle.yml](../.github/workflows/bundle.yml)) builds and publishes the offline bundle on a `bundle-*` tag or
 a manual run ([bundle release](vm-installation.md#bundle-from-a-github-release)).
+
+`Validate Renovate Config` ([renovate-config-lint.yaml](../.github/workflows/renovate-config-lint.yaml)) checks
+[renovate.json](../renovate.json) when it or the workflow changes, every Monday and on a manual run. On Monday and on
+a manual run it also checks that Renovate updates this repository and opens an issue when it does not, for example in
+a fork with Actions enabled or before the Mend Renovate app is installed. In such a repository set the Actions
+variable `RENOVATE_HEALTH_CHECK` to `false` and close that issue by hand: the check of renovate.json still runs.
 
 To repeat a failed deploy locally, run `task e2e` with the `vars` of its matrix entry.
 

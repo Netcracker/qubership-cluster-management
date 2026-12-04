@@ -1,0 +1,94 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "Weekly updates grouped per ecosystem (a major update gets its own PR), so that each run opens a few reviewable PRs. Nothing is merged automatically.",
+    "Not covered: the tool versions and SHA256 build args in Dockerfile, devbox.lock, the images inside Taskfiles and the scanner images of compose.lint.yml (their registry prefix is a variable); see \"Bumping a tool by hand\" in docs/tools-image.md"
+  ],
+  "extends": ["github>Netcracker/renovate-config:org-inherited-config", "schedule:weekly"],
+  "enabledManagers": ["github-actions", "dockerfile", "docker-compose", "terraform", "pip_requirements"],
+  "prConcurrentLimit": 8,
+  "prHourlyLimit": 0,
+  "labels": ["dependencies"],
+  "semanticCommits": "enabled",
+  "semanticCommitScope": "deps",
+  "lockFileMaintenance": {
+    "description": ["Off: the providers group already updates .terraform.lock.hcl, and each update keeps its minimum release age"],
+    "enabled": false
+  },
+  "packageRules": [
+    {
+      "description": ["ci(deps) for everything in the workflows, including the renovate image of the config lint workflow"],
+      "matchManagers": ["github-actions"],
+      "semanticCommitType": "ci"
+    },
+    {
+      "description": ["Actions are pinned by commit SHA with a `# vX.Y.Z` comment on the same line; Renovate keeps both. The renovate image of the config lint workflow keeps the monthly group of the inherited config"],
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["!renovate/renovate", "!ghcr.io/renovatebot/renovate"],
+      "groupName": "github-actions"
+    },
+    {
+      "description": ["build(deps) for the other managers, in place of the chore type of the inherited preset"],
+      "matchManagers": ["dockerfile", "docker-compose", "terraform", "pip_requirements"],
+      "semanticCommitType": "build"
+    },
+    {
+      "description": ["Images built locally by the tasks, not pulled from a registry"],
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["/^qcm-/"],
+      "enabled": false
+    },
+    {
+      "description": ["Dockerfiles with literal FROM lines, pinned by tag and digest"],
+      "matchManagers": ["dockerfile"],
+      "groupName": "docker"
+    },
+    {
+      "description": ["Keep the tools image on Ubuntu 24.04: the weekly update is the new digest (base-image security patches)"],
+      "matchManagers": ["dockerfile"],
+      "matchPackageNames": ["ubuntu"],
+      "allowedVersions": "/^24\\.04$/"
+    },
+    {
+      "description": ["Keep the diagram generator on Python 3.13: the weekly update is the new patch release or digest"],
+      "matchManagers": ["dockerfile"],
+      "matchPackageNames": ["python"],
+      "allowedVersions": "/^3\\.13\\./"
+    },
+    {
+      "description": ["The yq image must match YQ_VERSION in Dockerfile (task docs:check): only its digest is updated; bump the version by hand in both files"],
+      "matchManagers": ["dockerfile"],
+      "matchPackageNames": ["mikefarah/yq"],
+      "matchUpdateTypes": ["major", "minor", "patch"],
+      "enabled": false
+    },
+    {
+      "description": ["Images pinned by tag and digest in the compose files (emulators)"],
+      "matchManagers": ["docker-compose"],
+      "groupName": "compose-images"
+    },
+    {
+      "description": ["Providers of the root modules and child modules. A version inside the constraint changes only .terraform.lock.hcl"],
+      "matchManagers": ["terraform"],
+      "groupName": "opentofu-providers",
+      "rangeStrategy": "update-lockfile"
+    },
+    {
+      "description": ["Images inside Kubernetes resources of the modules follow the air-gapped bundle: bump them by hand"],
+      "matchManagers": ["terraform"],
+      "matchDatasources": ["docker"],
+      "enabled": false
+    },
+    {
+      "description": ["The tofu version constraint (required_version) is not a provider: keep it by hand"],
+      "matchManagers": ["terraform"],
+      "matchDepTypes": ["required_version"],
+      "enabled": false
+    },
+    {
+      "description": ["Pillow for the diagram generator, installed with --require-hashes; Renovate rewrites the hashes"],
+      "matchManagers": ["pip_requirements"],
+      "groupName": "diagram-generator"
+    }
+  ]
+}
