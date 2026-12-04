@@ -16,6 +16,8 @@ workflows:
         command: task -d local prepare STACK=customer1-aws-staging-private
       - name: nexus
         command: terraform apply nexus -input=false -auto-approve
+      - name: envoy-gateway
+        command: helmfile apply envoy-gateway
       - name: istio
         command: helmfile apply istio
       - name: argocd
@@ -46,6 +48,8 @@ workflows:
         command: helmfile destroy argocd
       - name: istio
         command: helmfile destroy istio
+      - name: envoy-gateway
+        command: helmfile destroy envoy-gateway
       - name: nexus
         command: terraform destroy nexus -auto-approve -var=nexus_wait_for_ready=false
       - name: kubernetes
