@@ -15,6 +15,9 @@
 # bundle/*.sh (manifest-driven downloads) and local/lab/lab-api.sh (a CGI script inside the lab sidecar).
 version: '3'
 
+includes:
+  docs: taskfiles/docs.yml
+
 vars:
   # The dev image is named after its build input, so a checkout with another Dockerfile builds another tag instead of
   # replacing the image of every checkout. The input: the Dockerfile (versions and checksums are its ARG defaults) and
