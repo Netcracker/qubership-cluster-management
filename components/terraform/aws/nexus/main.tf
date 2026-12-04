@@ -27,6 +27,8 @@ resource "aws_instance" "nexus" {
 
   user_data = replace(templatefile("${path.module}/user-data.sh.tftpl", {
     nexus_version = var.nexus_version
+    # Never set on real AWS; empty renders the same user data as without it.
+    archive_mirror = var.local_endpoint == null || var.nexus_archive_mirror == null ? "" : var.nexus_archive_mirror
   }), "\r\n", "\n")
 
   user_data_replace_on_change = true

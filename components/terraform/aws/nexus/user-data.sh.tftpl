@@ -3,10 +3,59 @@ set -euo pipefail
 
 exec > >(tee -a /var/log/nexus-install.log) 2>&1
 
+# Fail fast: when this script fails, port 8081 answers every request with HTTP 410 and the fixed body
+# "nexus-install failed", so the readiness check of the component stops at once instead of after its 20 minutes.
+# 410 because that check retries connection errors, 429 and 5xx (go-retryablehttp) and returns any other status.
+# The body is fixed because the port is open to the internet; the reason stays in /var/log/nexus-install.log.
+# Perl and setsid are in every Ubuntu (perl-base and util-linux are Essential), so the responder needs no apt.
+serve_install_failure() {
+  setsid perl -MIO::Socket::INET -e '
+    my $srv = IO::Socket::INET->new(LocalPort => 8081, Listen => 16, ReuseAddr => 1, Proto => "tcp") or exit 1;
+    my $body = "nexus-install failed\n";
+    while (1) {
+      my $c = $srv->accept or next;
+      eval {
+        local $SIG{ALRM} = sub { die "timeout\n" };
+        alarm 5;
+        while (my $line = <$c>) { last if $line =~ /^\r?\n$/ }
+        print $c "HTTP/1.1 410 Gone\r\nContent-Type: text/plain\r\nContent-Length: " . length($body)
+          . "\r\nConnection: close\r\n\r\n" . $body;
+        alarm 0;
+      };
+      close $c;
+    }' </dev/null >/dev/null 2>&1 &
+}
+trap 'rc=$?; if [ "$rc" -ne 0 ]; then
+  echo "nexus-install: failed with exit code $rc; port 8081 now answers \"nexus-install failed\""
+  serve_install_failure
+fi' EXIT
+
 export DEBIAN_FRONTEND=noninteractive
 
-apt-get update
-apt-get -o DPkg::Lock::Timeout=180 install -y ca-certificates curl tar gzip procps
+# While the machine boots, another apt-get can hold the apt locks for minutes: in the Floci lab, Floci installs its
+# IMDS proxy and sshd with apt-get in parallel with this script, and every machine downloads ~80 MB of package lists.
+# apt-get update does not wait for the lists lock (apt 2.4 ignores DPkg::Lock::Timeout there), so this script waits
+# for it. One deadline covers both apt steps and stays inside the 20-minute readiness check of the component.
+apt_deadline=$((SECONDS + 600))
+# The Nexus download below has its own deadline, also counted from the start: it gets the time apt leaves.
+download_deadline=$((SECONDS + 840))
+apt_note=$SECONDS
+until apt-get update >/tmp/apt-update.log 2>&1; do
+  if [ "$SECONDS" -ge "$apt_deadline" ]; then
+    cat /tmp/apt-update.log
+    echo "nexus-install: apt-get update failed for 10 minutes (lock held by another apt-get or mirror unreachable, see above); giving up"
+    exit 1
+  fi
+  # Once a minute, say why it waits (apt names the process that holds the lock).
+  if [ "$SECONDS" -ge "$apt_note" ]; then
+    echo "nexus-install: waiting for apt-get update: $(grep -m1 '^E:' /tmp/apt-update.log || tail -1 /tmp/apt-update.log)"
+    apt_note=$((SECONDS + 60))
+  fi
+  sleep 5
+done
+cat /tmp/apt-update.log
+apt_left=$((apt_deadline - SECONDS))
+apt-get -o DPkg::Lock::Timeout=$((apt_left > 60 ? apt_left : 60)) install -y ca-certificates curl tar gzip procps
 
 NEXUS_VERSION="${nexus_version}"
 NEXUS_DIR="/opt/nexus-$NEXUS_VERSION"
@@ -19,9 +68,44 @@ if ! id nexus >/dev/null 2>&1; then
 fi
 
 if [ ! -d "$NEXUS_DIR" ]; then
-  curl --fail --location --retry 3 \
-    "https://download.sonatype.com/nexus/3/nexus-$NEXUS_VERSION-linux-x86_64.tar.gz" \
-    --output "$ARCHIVE"
+  NEXUS_URL="https://download.sonatype.com/nexus/3/nexus-$NEXUS_VERSION-linux-x86_64.tar.gz"
+  # The connection can drop mid-body (TLS eof, reset) or stall. This loop retries every error and each new curl run
+  # continues from the bytes already on disk (-C -). curl's own --retry is not used: with -C - it starts the retried
+  # transfer from byte 0 again. HTTP 416 means the file on disk is already complete. timeout bounds each curl run, so
+  # the whole download keeps one deadline (curl's --max-time would limit one attempt only).
+  rm -f "$ARCHIVE"
+  # Sonatype publishes the SHA-256 of the archive next to it (64 hex digits and a newline). It is fetched first, so a
+  # wrong nexus_version fails within a minute, before the 500 MB download. It counts against the same download deadline.
+  download_left=$((download_deadline - SECONDS))
+  if ! expected_sha=$(timeout "$((download_left > 1 ? download_left : 1))" curl --fail --silent --show-error --location \
+    --retry 5 --retry-all-errors --retry-delay 5 --max-time 30 "$NEXUS_URL.sha256" | cut -c1-64) ||
+    ! [[ "$expected_sha" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "nexus-install: could not get the SHA-256 of $NEXUS_URL (wrong nexus_version or download.sonatype.com unreachable); giving up"
+    exit 1
+  fi
+%{ if archive_mirror != "" ~}
+  # Local lab: the archive from the cache of the Docker host; the checksum above is the one Sonatype publishes.
+  NEXUS_URL="${archive_mirror}/nexus-$NEXUS_VERSION-linux-x86_64.tar.gz"
+%{ endif ~}
+  while :; do
+    download_left=$((download_deadline - SECONDS))
+    if [ "$download_left" -le 0 ]; then
+      echo "nexus-install: download of $NEXUS_URL did not finish before its deadline ($(stat -c %s "$ARCHIVE" 2>/dev/null || echo 0) bytes on disk); giving up"
+      exit 1
+    fi
+    if http_code=$(timeout "$download_left" curl --fail --location --continue-at - --speed-limit 1024 --speed-time 60 \
+      --write-out '%%{http_code}' "$NEXUS_URL" --output "$ARCHIVE"); then
+      break
+    fi
+    [ "$http_code" != 416 ] || break
+    echo "nexus-install: download interrupted at $(stat -c %s "$ARCHIVE" 2>/dev/null || echo 0) bytes; continuing in 5 s"
+    sleep 5
+  done
+  if ! echo "$expected_sha  $ARCHIVE" | sha256sum --check --status; then
+    echo "nexus-install: $ARCHIVE is $(sha256sum "$ARCHIVE" | cut -c1-64), the published SHA-256 is $expected_sha; giving up"
+    rm -f "$ARCHIVE"
+    exit 1
+  fi
 
   tar -xzf "$ARCHIVE" -C /opt
   rm -f "$ARCHIVE"
