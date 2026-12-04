@@ -118,3 +118,12 @@ run "internal_with_every_address_fails" {
   }
   expect_failures = [aws_lb.argocd]
 }
+
+run "missing_entry_service_fails" {
+  command = plan
+  override_data {
+    target = data.kubernetes_service_v1.entry
+    values = { spec = [] }
+  }
+  expect_failures = [data.kubernetes_service_v1.entry]
+}
