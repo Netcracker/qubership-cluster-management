@@ -17,12 +17,14 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont
 OUT = Path(__file__).parent
 W, H = 1920, 1200
 C = dict(ink='#14263D', muted='#52667C', blue='#2563EB', teal='#008778', purple='#7852C5', amber='#AD6200', line='#CAD5E2')
-# The bundled Selawik (fonts/, metric-compatible with the Segoe UI the draw.io document names), never an OS font, so
-# every machine wraps and draws the same. DIAGRAM_FONT_DIR, DIAGRAM_FONT and DIAGRAM_FONT_BOLD select other files,
-# e.g. Segoe UI itself: DIAGRAM_FONT_DIR=C:/Windows/Fonts DIAGRAM_FONT=segoeui.ttf DIAGRAM_FONT_BOLD=segoeuib.ttf
+# The bundled Selawik (fonts/, with the metrics of Segoe UI), never an OS font, so every machine wraps and draws the
+# same. The draw.io document names the same family (FONT_FAMILY), so the editable file and the PNGs use one font.
+# DIAGRAM_FONT_DIR, DIAGRAM_FONT, DIAGRAM_FONT_BOLD and DIAGRAM_FONT_FAMILY select another one, e.g. Segoe UI itself:
+# DIAGRAM_FONT_DIR=C:/Windows/Fonts DIAGRAM_FONT=segoeui.ttf DIAGRAM_FONT_BOLD=segoeuib.ttf DIAGRAM_FONT_FAMILY='Segoe UI'
 FONT = Path(os.environ.get('DIAGRAM_FONT_DIR') or OUT/'fonts')
 FONT_REGULAR = os.environ.get('DIAGRAM_FONT') or 'selawk.ttf'
 FONT_BOLD = os.environ.get('DIAGRAM_FONT_BOLD') or 'selawkb.ttf'
+FONT_FAMILY = os.environ.get('DIAGRAM_FONT_FAMILY') or 'Selawik'
 # The date the content was last checked against the repository (footer). Change the default with the content, so
 # `--check` stays deterministic; DIAGRAM_SNAPSHOT overrides it for one run.
 SNAPSHOT = os.environ.get('DIAGRAM_SNAPSHOT') or '2026-11-17'
@@ -82,7 +84,7 @@ def export(page,index,mxfile,out):
             cx,cy=e['at'] or ((pts[0][0]+pts[-1][0])/2,(pts[0][1]+pts[-1][1])/2)
             bb=d.textbbox((0,0),e['label'],font=font(15)); tw=bb[2]-bb[0]
             d.rectangle((cx-tw/2-5,cy-3,cx+tw/2+5,cy+21),fill='white'); d.text((cx-tw/2,cy-2),e['label'],font=font(15),fill=color)
-        style=f'edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;strokeColor={color};strokeWidth=2;fontFamily=Segoe UI;fontSize=15;fontColor={color};labelBackgroundColor=#FFFFFF;'
+        style=f'edgeStyle=none;rounded=0;html=1;endArrow=block;endFill=1;strokeColor={color};strokeWidth=2;fontFamily={FONT_FAMILY};fontSize=15;fontColor={color};labelBackgroundColor=#FFFFFF;'
         if e['dashed']:style+='dashed=1;'
         by_id={n['id']:n for n in page.nodes}
         src,dst=by_id[e['source']],by_id[e['target']]
@@ -97,16 +99,16 @@ def export(page,index,mxfile,out):
         if e['label']:
             cx,cy=e['at'] or ((pts[0][0]+pts[-1][0])/2,(pts[0][1]+pts[-1][1])/2)
             label_width=math.ceil(font(15).getlength(e['label']))+12
-            text_cell=ET.SubElement(root,'mxCell',{'id':f'edge-label-{i}','value':e['label'],'style':f'text;html=0;align=center;verticalAlign=middle;fontFamily=Segoe UI;fontSize=15;fontColor={color};fillColor=#FFFFFF;strokeColor=none;','vertex':'1','parent':'1'})
+            text_cell=ET.SubElement(root,'mxCell',{'id':f'edge-label-{i}','value':e['label'],'style':f'text;html=0;align=center;verticalAlign=middle;fontFamily={FONT_FAMILY};fontSize=15;fontColor={color};fillColor=#FFFFFF;strokeColor=none;','vertex':'1','parent':'1'})
             ET.SubElement(text_cell,'mxGeometry',{'x':str(cx-label_width/2),'y':str(cy-5),'width':str(label_width),'height':'26','as':'geometry'})
     for n in page.nodes:
         title=html.escape(n['title']).replace('\n','<br>')
         body=html.escape(n['body']).replace('\n','<br>')
         title_html=f'<b>{title}</b>' if not n['text'] or n.get('bold',False) else title
-        value=f'<div style="font-family:Segoe UI;line-height:1.28">{title_html}'
+        value=f'<div style="font-family:{FONT_FAMILY};line-height:1.28">{title_html}'
         if body:value+=f'<div style="font-size:{max(n["size"]-1,15)}px;color:{C["muted"]};margin-top:6px">{body}</div>'
         value+='</div>'
-        style=f'rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=18;spacingTop=13;fontFamily=Segoe UI;fontSize={n["size"]};fontColor={n["color"]};fillColor={n["fill"]};strokeColor={n["color"]};strokeWidth=1;'
+        style=f'rounded=1;arcSize=12;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=18;spacingTop=13;fontFamily={FONT_FAMILY};fontSize={n["size"]};fontColor={n["color"]};fillColor={n["fill"]};strokeColor={n["color"]};strokeWidth=1;'
         if n['text']:style='text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;spacing=0;strokeColor=none;fillColor=none;'+f'fontSize={n["size"]};fontColor={n["color"]};'
         cell=ET.SubElement(root,'mxCell',{'id':n['id'],'value':value,'style':style,'vertex':'1','parent':'1'})
         ET.SubElement(cell,'mxGeometry',{'x':str(n['x']),'y':str(n['y']),'width':str(n['w']),'height':str(n['h']),'as':'geometry'})
