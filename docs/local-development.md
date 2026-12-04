@@ -97,6 +97,179 @@ task lab:deploy CUSTOMER=customer2
 It excludes Nexus/ALB and runs the istio gateway as the entry (`catalog/helmfile/entry-istio`); `task e2e
 CUSTOMER=customer2` deploys, checks and destroys it, and `task lab:destroy CUSTOMER=customer2` removes it.
 
+## Lab cheat sheet
+
+What to run, and in which order, when you work with the lab by hand. Run the commands one after another, each as a
+command of its own, from the repository root in `devbox shell` (from a Mac:
+[Docker on another machine](#docker-on-another-machine)).
+
+`CUSTOMER`, `CLOUD` and `STAGE` select the stack: `STACK` is `<CUSTOMER>-<CLOUD>-<STAGE>`, by default
+`customer1-aws-staging`. Pass the same `CUSTOMER` and `CLOUD` to every command of one lab, and `STAGE` to
+`lab:deploy`, `lab:check`, `lab:destroy` and `lab:diagnostics`. Each checkout gets one lab environment, a numbered
+slot of the Docker host ([Parallel lab environments](#parallel-lab-environments)). `task lab:up` takes it, so a
+second lab needs a second checkout.
+
+| I want to | Run |
+|---|---|
+| Check a change without a lab | `task test` and `task lint`; `task test:render STACK=<stack>` renders the charts of one stack |
+| Deploy, check and remove a lab in one command, as CI does | `task e2e`; `KEEP=true` leaves the lab deployed |
+| Repeat the three CI deploy jobs | `task e2e`, `task e2e CUSTOMER=customer2`, `task e2e CLOUD=azure` |
+| Keep a lab to work on | [One lab, step by step](#one-lab-step-by-step) |
+| Check the private stage (no Internet gateway, internal load balancer) | [Private stage](#private-stage) |
+| Deploy into infrastructure that already exists | [Existing infrastructure](#existing-infrastructure) |
+| Check that new code does not replace what an older commit deployed | [Upgrade plan](#upgrade-plan) |
+| Run several labs at once | [Several labs at once](#several-labs-at-once) |
+| Find out why a run failed, or clean up after Ctrl-C | [After a failed or interrupted run](#after-a-failed-or-interrupted-run) |
+| Install Kubernetes on VMs with Kubemarine | [VM installation](vm-installation.md): operator tasks, not the lab tasks |
+
+The times below were measured on the tested machine, an arm64 Linux VM with about 24 GB of memory, with warm caches
+and one or two labs running: somewhat faster than the three parallel runs of
+[verification scope](getting-started.md#verification-scope). A first run with empty caches takes much longer.
+`task e2e` took about 9 minutes for customer1 AWS, 8 for customer1 Azure and 6 for customer2.
+
+### One lab, step by step
+
+```bash
+task lab:up                   # lease the slot, start the emulator and the tools container
+task lab:deploy               # deploy the stack
+task lab:check                # pods, Helm releases, a request through the entry Gateway
+task lab:destroy              # remove what the deployment made
+task lab:release              # remove the emulator, give the slot back
+```
+
+Add `CLOUD=azure` or `CUSTOMER=customer2` to every command for another stack. Between `lab:check` and `lab:destroy`,
+work with `task run -- <command>` and `task ops -- <task>`. To keep the lab for later, run `task lab:stop` instead of
+the last two commands: it stops the emulator of this checkout (Floci, its UI and the sidecar) and keeps its data and
+the deployed resources, and `task lab:up` starts the emulator again. The k3s nodes and EC2 containers that Floci
+started keep running; `task lab:stop-all` stops them too, for every lab of the host, and the next `lab:deploy`
+restarts the stopped nodes.
+
+Success: `lab:check` lists running pods and deployed releases and prints
+`lab:check:entry: argocd.localhost answers through ingress/entry` (customer2: `ingress/entry-istio`). For customer1
+AWS it also prints `lab:check:entry: argocd.localhost through the ALB: HTTP 200`.
+Measured: `lab:up` under a minute, `lab:deploy` about 5 to 7 minutes for customer1 AWS and 3 for Azure,
+`lab:destroy` about 2 to 3 minutes, `lab:release` under a minute.
+
+### Private stage
+
+This stage exists for customer1 AWS only.
+
+```bash
+task lab:up
+task lab:deploy STAGE=staging-private
+task lab:assert:private
+task lab:destroy STAGE=staging-private
+task lab:release
+```
+
+`lab:assert:private` prints one `lab:assert:` line per check and exits 1 on a miss. Measured: `lab:deploy` about
+9 minutes, `lab:destroy` about 1 minute.
+
+### Existing infrastructure
+
+This stage exists for customer1 AWS only. The seed (`task lab:seed:existing`) creates what the customer's IT team
+would hand over (VPC, subnets, security groups, IAM roles, KMS key, EKS cluster without node groups) and writes its
+values to `.local-runtime/seed-existing.env`. Task reads that file when it starts, so `lab:seed:existing` and
+`lab:deploy` must be two commands:
+
+```bash
+task lab:up
+task lab:seed:existing
+task lab:deploy STAGE=staging-existing
+task lab:assert:existing
+task lab:destroy STAGE=staging-existing
+task lab:unseed:existing      # refused while the stack still has resources in its state
+task lab:release
+```
+
+`lab:assert:existing` exits 1 when the state holds a resource the seed made or an output differs from the seed value.
+Measured: `lab:deploy` about 5 minutes; `lab:seed:existing`, `lab:destroy` and `lab:unseed:existing` each under a
+minute.
+
+### Upgrade plan
+
+Deploy with the older commit, plan with the newer one, then destroy with the code that deployed:
+
+```bash
+git checkout --detach <older commit>
+task lab:up
+task lab:deploy
+git checkout --detach <newer commit>
+task test:upgrade-plan COMPONENT=network STRICT=true     # once per component
+git checkout --detach <older commit>
+task lab:destroy
+task lab:release
+```
+
+Plan each OpenTofu component of the stack: on AWS `network`, `kubernetes`, `load-balancer` and `nexus`; on Azure
+`network`, `kubernetes` and `load-balancer`, with `CLOUD=azure` on every `task` command. Add `STAGE=` for another
+stage. What passes and fails: [Quality gate](quality-gate.md).
+Each plan took under a minute. On the Azure emulator a strict plan of `kubernetes` wants to replace the cluster even
+at the commit that deployed it, because the emulator reads back fewer properties. Before you call a failed plan a
+regression, run the same plan at the older commit: if it fails the same way, the emulator causes it, not the change.
+
+### Several labs at once
+
+One checkout per lab, for example a git worktree. `local/settings.json` is not in git: copy it to the new checkout.
+
+```bash
+git worktree add --detach ../lab-b     # a second checkout of this repository, no new branch
+cp local/settings.json ../lab-b/local/
+cd ../lab-b
+task lab:up                   # leases the next free slot; waits while the host has no memory for one more lab
+task lab:env                  # slot, ports and network of this checkout
+task lab:list                 # every lab of the Docker host and its checkout
+```
+
+Then continue as in [One lab, step by step](#one-lab-step-by-step). Destroy and release the lab before you remove the
+worktree.
+
+### After a failed or interrupted run
+
+A failed `task e2e` keeps the lab. Pass the same `CUSTOMER`, `CLOUD` and `STAGE` as the failed run:
+
+```bash
+task lab:diagnostics          # containers, emulator log, pods and events
+ls .local-runtime/logs        # one archive per deploy and destroy: <stack>-<time>-<pid>-<ok|failed>.tar.gz
+task lab:destroy
+task lab:release
+```
+
+Ctrl-C stops the command and the log archive is still written; a third Ctrl-C skips it
+([Run logs](vm-installation.md#run-logs)). A run whose client is gone (a closed SSH session) can still run on the
+Docker host: the next `e2e`, `lab:deploy`, `lab:destroy` or `lab:release` then stops with `task ... is already
+running in this checkout: process <pid>`. Wait for it, or `kill <pid>` on the Docker host. OpenTofu and Helm that it
+started in the tools container can run on: `docker ps --filter name=qcm-tools-` names the tools containers,
+`docker top <name>` shows what runs in one. Destroy only when nothing runs there.
+
+Always run `lab:destroy` before `lab:release`. Release removes the emulator with all its resources but leaves the
+OpenTofu state. If the state still holds a cluster, a later `lab:destroy` of that stack, after a new `lab:up`, stops
+with "prepare cannot reach it". The resources went with the emulator: remove the state of the stack,
+`components/terraform/<cloud>/*/terraform.tfstate.d/<stack>/`, before the next deploy.
+
+To check that nothing is left:
+
+```bash
+task lab:release              # a second time: "This checkout holds no lab environment."
+task lab:list                 # the checkout is no longer listed
+```
+
+In slot N, `docker ps -a`, `docker volume ls` and `docker network ls` with `--filter label=floci_namespace=sN`, and
+`docker volume ls -q | grep floci-aws-sN-` (the cluster data volumes carry no label), show nothing. Slot 0 has no
+namespace: its VPC networks and EC2 volume store stay for the next lab in slot 0.
+
+### Limits, caches and logs
+
+- Slots: 0 to 9 per Docker host ([Parallel lab environments](#parallel-lab-environments)).
+- Memory: `lab:up` admits a lab only when the host has its budget, about 5 GB for customer1 AWS and 2.5 GB for the
+  other stacks ([Memory of parallel labs](#memory-of-parallel-labs)).
+- Caches: images, Helm charts, OpenTofu providers and the Nexus archive are downloaded once per Docker host and
+  survive `lab:release` ([Image cache](#image-cache), [Download caches](#download-caches)).
+- Logs: `.local-runtime/logs` in the checkout keeps the archive of every `lab:deploy` and `lab:destroy`
+  ([Run logs](vm-installation.md#run-logs)); `task lab:diagnostics` prints to the console; in CI each deploy job
+  keeps its archives as the artifact `logs-<stack>-attempt<N>`.
+- `task lab:stop-all` stops every lab of the host and keeps their data.
+
 ## AWS application endpoints
 
 Slot 0 (other slots: their ports, `task lab:env`): Floci UI `http://127.0.0.1:4500`; the ALB forwards to the entry Gateway, whose
