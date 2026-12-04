@@ -261,6 +261,12 @@ tasks:
       - task: test:ops
       - task: test:docs
       - task: test:upgrade-plan-filter
+      - task: test:admission
+
+  test:admission:
+    desc: The lease times that lab:up admission compares sort in creation order (two throwaway Docker networks)
+    cmds:
+      - bash local/lab-env.sh selftest
 
   test:stacks:
     desc: 'Validate the Atmos stacks; every dependencies.components entry names a component of the same stack; every terraform component of every stack names an existing components/terraform directory in metadata.component'
@@ -681,6 +687,8 @@ tasks:
     env:
       ATMOS_COMPONENTS_TERRAFORM_APPLY_AUTO_APPROVE: 'true'
     cmds:
+      - task: run:lock
+        vars: {RUN: lab:deploy}
       - task: lab:trust
       # logs:run keeps the console output and collects the cluster state into .local-runtime/logs, also on failure.
       - '{{.X}} task -d local logs:run STACK={{.STACK}} -- atmos workflow {{.DEPLOY}} -f {{.WORKFLOWS}}'
@@ -717,6 +725,8 @@ tasks:
           f=components/terraform/{{.CLOUD}}/$c/terraform.tfstate.d/{{.STACK}}/terraform.tfstate;
           if test -s "$f"; then n=$((n + $(grep -c '"mode": "managed"' "$f" || true))); fi; done; echo $n
     cmds:
+      - task: run:lock
+        vars: {RUN: lab:destroy}
       - task: lab:trust
       # The cluster is in the state but its kubeconfig is gone (.local-runtime deleted, another clone): write it again,
       # the Helm releases must be removed before the cluster, or the cloud load balancers they made block the network.
@@ -733,10 +743,7 @@ tasks:
           echo 'No cluster in the state of {{.STACK}}: skipping the services in the cluster.'
           {{.X}} task -d local logs:run STACK={{.STACK}} -- atmos workflow destroy-infra -f {{.WORKFLOWS}}
         if: test "{{.CLUSTERS}}" -eq 0 -a "{{.NETWORKS}}" -gt 0
-      # Floci keeps a deleted cluster's k3s data in the volume floci-aws-[sN-]eks-<cluster>; a new cluster with the same
-      # name would reuse it and fail on the old node address. Remove such volumes once no container uses them.
-      - >-
-        docker volume ls -q --filter dangling=true | grep -E '^floci-aws-(s[0-9]+-)?eks-' | xargs -r docker volume rm >/dev/null
+      - task: lab:node-volumes
 
   # --- Seed of the existing-infrastructure lab stack (local/lab/seed-existing) -----------------------------------
   # L3: lab:up, lab:seed:existing, lab:deploy STAGE=staging-existing, lab:assert:existing, lab:destroy
@@ -821,11 +828,28 @@ tasks:
     cmds:
       - bash local/lab-env.sh stop-all
 
+  # Floci keeps the k3s data of a deleted cluster in a volume: floci-aws-[sN-]eks-<cluster> for EKS, floci-az-aks-<id>
+  # for AKS (Floci Azure has no slot namespace). A new EKS cluster with the same name reuses it and fails on the old node
+  # address. Release removes the EKS volumes of slot N by their name prefix; this task also covers slot 0 and AKS, whose
+  # names carry no slot, and runs right after destroy, while the lab keeps its slot. Only volumes no container uses, running or stopped: a stopped lab keeps its own. Host-wide: a
+  # dangling node volume is of a deleted cluster, whichever lab made it. A volume another lab mounts between ls and rm
+  # stays, and that is no reason to stop the destroy or release that called this.
+  lab:node-volumes:
+    internal: true
+    cmds:
+      - cmd: >-
+          docker volume ls -q --filter dangling=true | grep -E '^floci-(aws-(s[0-9]+-)?eks|az-aks)-' | xargs -r docker volume rm >/dev/null
+        ignore_error: true
+
   lab:release:
     desc: 'After lab:destroy: remove the emulators of this checkout and give its lab environment back to the host'
     cmds:
+      - task: run:lock
+        vars: {RUN: lab:release}
       # Checks the owner first, detaches the image cache, runs compose down for both clouds, removes what Floci made.
       - bash local/lab-env.sh release
+      # The k3s data volumes of the nodes that release removed, in both clouds (Azure ones carry no slot in their name).
+      - task: lab:node-volumes
       # Floci keeps its resources in these folders and starts them again on the next lab:up, then possibly under another
       # slot: a released lab must not come back. Floci writes them as root, so a container removes them.
       # Not while a container of this checkout's lab still runs: a lab from before the slots has no lab.env to release.
@@ -840,6 +864,48 @@ tasks:
       - cmd: rm -f .local-runtime/kubeconfig-*.yaml .local-runtime/known_hosts-* .local-runtime/seed-existing.*
         if: test -z "$(docker ps -q --filter label=com.docker.compose.project.working_dir={{.ROOT_DIR}}/local)"
 
+  # One run per checkout: a second one would deploy into the same state and lab. A client that was stopped (an SSH
+  # session) can leave the task running on the Docker host, so the process itself is checked, not who started it. $$ is
+  # the task process, the same in every task it calls: the steps of e2e pass. Nothing releases an entry: it counts
+  # while its process lives. The name carries the host, because machines can share a checkout and none can see the
+  # processes of another: their entries are neither read nor removed.
+  run:lock:
+    internal: true
+    cmds:
+      - cmd: |-
+          dir=.local-runtime/runs host=$(uname -n)
+          me=$host.$$
+          mkdir -p "$dir"
+          # What tells a process from a later one with the same number, empty when there is none: on Linux its start in
+          # ticks since boot (stat field 22, counted after the name), which clock steps and time zones do not move, and
+          # the boot (ticks start again after a reboot); else its start time.
+          since() {
+            if test -r /proc/$$/stat; then
+              ticks=$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20) || true
+              test -z "$ticks" || echo "$ticks $(cat /proc/sys/kernel/random/boot_id 2>/dev/null)"
+            else TZ=UTC LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null; fi || true
+          }
+          mine=$(since $$)
+          # Refused rather than run unguarded: Linux has /proc, macOS has ps.
+          test -n "$mine" -a "$(printf '%s\n' "$mine" | wc -l | tr -d ' ')" = 1 ||
+            { echo "Cannot tell when process $$ started (no /proc, no one-line ps -o lstart)." >&2; exit 1; }
+          # Registered by an outer step of this process (an entry of a dead one with the same number is rewritten).
+          test -f "$dir/$me" && test "$(sed -n 1p "$dir/$me")" = "$mine" && exit 0
+          printf '%s\n%s\n%s\n' "$mine" '{{.RUN}}' "$(date -u '+%F %TZ')" >"$dir/$me"
+          for f in "$dir/$host".*; do
+            pid=${f##*.}
+            test "${f%.*}" = "$dir/$host" -a "$pid" != "$$" || continue
+            other=$(since "$pid")
+            if test -n "$other" && test "$other" = "$(sed -n 1p "$f" 2>/dev/null)"; then
+              rm -f "$dir/$me"
+              echo "task $(sed -n 2p "$f") is already running in this checkout: process $pid, since $(sed -n 3p "$f")." >&2
+              echo "Wait for it, or stop it where it runs (kill $pid); commands it started in containers can run on." >&2
+              exit 1
+            fi
+            rm -f "$f"
+          done
+        silent: true
+
   e2e:
     desc: 'What CI deploys: emulator up, DEPLOY, cluster check, DESTROY, then the lab it leased is released (KEEP=true keeps both). E.g. task e2e CLOUD=azure'
     vars:
@@ -847,6 +913,8 @@ tasks:
       HAD_LAB:
         sh: if test -s {{.LAB_ENV}}; then echo true; else echo false; fi
     cmds:
+      - task: run:lock
+        vars: {RUN: e2e}
       - defer: '{{if .EXIT_CODE}}echo "e2e failed: the lab of this checkout keeps running. task lab:diagnostics shows why; then task lab:destroy and task lab:release free it." >&2{{end}}'
       - task: lab:up
       - task: lab:deploy
