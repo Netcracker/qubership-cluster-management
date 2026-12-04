@@ -1,0 +1,95 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "pip_requirements is enabled for Pillow of the diagram generator (docs/diagrams/requirements.txt, installed with --require-hashes); Renovate rewrites the hashes. A new Pillow may change the PNG previews: then run task docs:diagrams on the PR branch",
+    "semanticCommits is enabled because main checks Conventional Commit pull request titles and commits, and the autodetection from a history with merge commits is not reliable; the inherited presets then give chore(deps) and fix(deps)"
+  ],
+  "enabledManagers": [
+    "github-actions",
+    "terraform",
+    "dockerfile",
+    "docker-compose",
+    "pip_requirements"
+  ],
+  "prConcurrentLimit": 4,
+  "prHourlyLimit": 2,
+  "addLabels": [
+    "dependencies"
+  ],
+  "automerge": false,
+  "semanticCommits": "enabled",
+  "packageRules": [
+    {
+      "matchManagers": [
+        "terraform"
+      ],
+      "matchDepTypes": [
+        "required_version"
+      ],
+      "enabled": false
+    },
+    {
+      "matchManagers": [
+        "docker-compose"
+      ],
+      "matchDepNames": [
+        "floci/floci",
+        "floci/floci-ui"
+      ],
+      "groupName": "Floci AWS emulator"
+    },
+    {
+      "description": [
+        "Images built locally by the tasks (qcm-*:local, qcm-diagrams:dev) are in no registry: a lookup can only fail"
+      ],
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "/^qcm-/"
+      ],
+      "enabled": false
+    },
+    {
+      "description": [
+        "Keep the tools image on Ubuntu 24.04 LTS: with #30 alone, Renovate offers Ubuntu 26.04. A move to the next LTS changes the system Python of the kubemarine venv and is done by hand; the digest of 24.04 is still updated"
+      ],
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "ubuntu"
+      ],
+      "allowedVersions": "/^24\\.04$/"
+    },
+    {
+      "description": [
+        "Keep the diagram generator on Python 3.13: docs/diagrams/requirements.txt pins the hashes of the CPython 3.13 wheels, so a 3.14 image fails to install them. The update is the new patch release or digest"
+      ],
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "python"
+      ],
+      "allowedVersions": "/^3\\.13\\./"
+    },
+    {
+      "description": [
+        "The yq version of docs/docs-lint/Dockerfile must equal YQ_VERSION of the root Dockerfile, which Renovate does not see (task docs:check fails otherwise): only the digest is updated; bump the version by hand in both files"
+      ],
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "mikefarah/yq"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch"
+      ],
+      "enabled": false
+    }
+  ]
+}

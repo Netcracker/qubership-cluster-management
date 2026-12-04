@@ -19,7 +19,7 @@ and small Claude models.
 | Platform and labs | lab code: the image cache, lab slots, `task e2e`, retries | Sonnet; Opus for diagnosis |
 | Infrastructure admin | the shared Docker host: capacity, memory budgets, lab admission, incident analysis | Opus |
 | Senior developer | any development or code-porting task the architect assigns: OpenTofu components and modules, Helmfile components, Taskfiles, pull request texts | Opus for the plan and self-critique; Sonnet for implementation from an approved plan |
-| Senior DevOps engineer | CI/CD and workflows, the release flow and bundle, quality gates, Dependabot and supply chain, Task and Devbox developer experience | Opus |
+| Senior DevOps engineer | CI/CD and workflows, the release flow and bundle, quality gates, Renovate and supply chain, Task and Devbox developer experience | Opus |
 | Technical writer | documentation content: `README.md`, `docs/*`, the hand-written parts of component and module READMEs, upgrade notes | Opus for the audit and plan; Sonnet for drafts and mechanical passes |
 | FinOps and monitoring | resource use of the sessions and the labs: idle labs and containers; later, cloud cost (allocation tags, budgets, rightsizing) | Haiku |
 | AI workflow advisor | this practice: roles, coordination, model choice | Opus |
