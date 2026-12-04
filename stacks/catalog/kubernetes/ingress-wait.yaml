@@ -3,5 +3,11 @@ components:
     ingress-wait:
       metadata:
         component: kubernetes/ingress-wait
+      # The Ingress routes to the Service of nginx and takes its class from the traefik release.
+      dependencies:
+        components:
+          - component: nginx
+          - component: traefik
+            kind: helmfile
       vars:
         ingress_class_name: traefik

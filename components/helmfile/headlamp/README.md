@@ -5,7 +5,7 @@ Installs the Headlamp Kubernetes web console from the `headlamp` chart into the 
 ## Notes
 
 - With `nexus_charts` set, the `headlamp` chart comes from the Nexus chart repository instead of the public one.
-- It needs the `minio` component: the catalog values create a Role in the `storage` namespace.
+- The catalog values create a Role in the `storage` namespace, which the `minio` release creates.
 
 <!-- BEGIN_CATALOG_DOCS -->
 ## Parameters
@@ -23,5 +23,7 @@ Optional, without a catalog default (set by the stack or by `helmfile.vars`): `h
 
 | Instance | Declared in | Needs component (output) | Catalog file |
 | --- | --- | --- | --- |
+| every instance | `KUBECONFIG` of the stack | the Kubernetes cluster of the stack (component `kubernetes` or `kubemarine`) | — |
+| `headlamp` | `dependencies.components` | `minio` (helmfile component) | `stacks/catalog/helmfile/headlamp.yaml` |
 | every helmfile component | `helmfile.vars.nexus_charts` | `nexus` (`.vms[0].internal_address`) | `stacks/catalog/kubemarine/offline.yaml` |
 <!-- END_CATALOG_DOCS -->

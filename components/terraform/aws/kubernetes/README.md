@@ -4,11 +4,8 @@ Creates an EKS cluster with secrets encrypted by a customer-managed KMS key, acc
 
 ## Notes
 
-- The API endpoint is private unless `public_access_cidrs` lists CIDR blocks.
-- Access goes through EKS access entries (`authentication_mode: API`). An existing cluster in `CONFIG_MAP` mode moves one step per apply: set `authentication_mode: API_AND_CONFIG_MAP`, apply, then remove it and apply again.
-- The IAM user with static keys exists only in the local lab (`local_endpoint` set); real stacks name their operator and runner roles in `access_entries`.
-- Node groups take `node_group_defaults` from the stack catalog. Update and repair settings have safe defaults (one node at a time, no forced update, no automatic repair) and are overridden per group or per stack.
-- Add-ons marked `before_nodes` are installed with the cluster; the others wait for the node groups.
+- An existing cluster in `CONFIG_MAP` mode moves to `API` one step per apply: set `authentication_mode: API_AND_CONFIG_MAP`, apply, then remove it and apply again.
+- The IAM user with static keys exists only in the local lab (`local_endpoint` set).
 
 <!-- BEGIN_TF_DOCS -->
 ## Component dependencies

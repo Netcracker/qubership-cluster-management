@@ -1,11 +1,13 @@
-# Rows of the "Component dependencies" table: every !terraform.state reference and settings.depends_on entry that a
+# Rows of the "Component dependencies" table: every !terraform.state reference and dependencies.components entry that a
 # stack catalog file declares for component strenv(COMPONENT) of kind strenv(KIND) (terraform or helmfile), and every
 # !terraform.state in the vars of the whole kind (`terraform.vars`, `helmfile.vars`). Customer stacks are not read, so
 # a per-stack override never changes a README. Run once per catalog file with FILE set to its path.
 #
-# Abstract components are not listed; their vars reach every instance that inherits them (metadata.inherits), and an
-# instance without metadata.component takes the component of what it inherits. The output column is the path of the
-# referenced output, without YAML quotes and without the yq expression that follows it.
+# Abstract components are not listed; their vars and dependencies reach every instance that inherits them
+# (metadata.inherits), and an instance without metadata.component takes the component of what it inherits. As in
+# Atmos, an instance's own dependencies.components list replaces an inherited one, and an entry without `kind` names a
+# component of the same kind. The output column is the path of the referenced output, without YAML quotes and without
+# the yq expression that follows it, or the kind of the component that dependencies.components names.
 . as $root
 | ($root.components[strenv(KIND)] // {}) as $all
 | (
@@ -19,8 +21,9 @@
       ($vars | to_entries | .[] | .key as $var | .value | .. | select(tag == "!terraform.state")
         | (split(" ") as $w | ($w[1:] | join(" ") | sub("^['\"]", "") | sub("['\"]$", "") | sub(" *\\|.*$", "")) as $out | "`" + $w[0] + "` (`" + ("." + $out | sub("^\\.\\.", ".")) + "`)") as $ref
         | "| `" + $instance + "` | `vars." + $var + "` | " + $ref + " | `" + strenv(FILE) + "` |"),
-      (.value.settings.depends_on // [] | .[] | .component
-        | "| `" + $instance + "` | `settings.depends_on` | `" + . + "` | `" + strenv(FILE) + "` |")
+      ((($parents | .[] as $p ireduce ({}; . * ($all[$p].dependencies // {}))) * (.value.dependencies // {})).components // []
+        | .[] | "| `" + $instance + "` | `dependencies.components` | `" + .component + "` (" + (.kind // strenv(KIND))
+        + " component) | `" + strenv(FILE) + "` |")
     )
 ),
 (

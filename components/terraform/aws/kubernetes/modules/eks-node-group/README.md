@@ -5,7 +5,6 @@ Creates an EKS managed node group with its launch template: image, instance type
 ## Notes
 
 - Used by `aws/kubernetes`, which creates one instance per entry of `node_groups`.
-- With `use_custom_ami: false` the launch template names no image, and EKS chooses it by `ami_type`.
 - The user data comes from `eks-userdata`.
 
 <!-- BEGIN_TF_DOCS -->

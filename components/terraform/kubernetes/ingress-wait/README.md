@@ -2,14 +2,14 @@
 
 Creates an Ingress for the nginx example and waits until the ingress controller assigns it a load-balancer address. It is an example of a readiness wait in a stack.
 
-## Notes
-
-- It needs `kubernetes/nginx` (the Service it routes to) and the `traefik` component (its ingress class).
-
 <!-- BEGIN_TF_DOCS -->
 ## Component dependencies
 
-None declared in the stack catalog.
+| Instance | Declared in | Needs component (output) | Catalog file |
+| --- | --- | --- | --- |
+| every instance | `vars.kubeconfig_path` | the Kubernetes cluster of the stack (component `kubernetes` or `kubemarine`) | — |
+| `ingress-wait` | `dependencies.components` | `nginx` (terraform component) | `stacks/catalog/kubernetes/ingress-wait.yaml` |
+| `ingress-wait` | `dependencies.components` | `traefik` (helmfile component) | `stacks/catalog/kubernetes/ingress-wait.yaml` |
 
 ## Requirements
 

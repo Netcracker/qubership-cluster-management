@@ -5,7 +5,6 @@ Renders the user data of an EKS node: for AL2023 a multipart document with the C
 ## Notes
 
 - Used by `eks-node-group`.
-- With `is_custom_ami = true` the NodeConfig also carries the cluster connection and the service CIDR.
 
 <!-- BEGIN_TF_DOCS -->
 ## Component dependencies
