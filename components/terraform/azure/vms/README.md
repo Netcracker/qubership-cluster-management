@@ -13,11 +13,14 @@ Creates a group of Linux VMs with network interfaces, a network security group a
 | --- | --- | --- | --- |
 | `jump-host` | `vars.resource_group_name` | `network` (`.resource_group_name`) | `stacks/catalog/kubemarine/azure-vms.yaml` |
 | `jump-host` | `vars.subnet_ids` | `network` (`.subnet_ids`) | `stacks/catalog/kubemarine/azure-vms.yaml` |
+| `jump-host` | `vars.backup_policies` | `backup` (`.policies`) | `stacks/catalog/kubemarine/azure-vms.yaml` |
 | `nexus` | `vars.resource_group_name` | `network` (`.resource_group_name`) | `stacks/catalog/kubemarine/azure-vms.yaml` |
 | `nexus` | `vars.subnet_ids` | `network` (`.subnet_ids`) | `stacks/catalog/kubemarine/azure-vms.yaml` |
+| `nexus` | `vars.backup_policies` | `backup` (`.policies`) | `stacks/catalog/kubemarine/azure-vms.yaml` |
 | `nexus` | `vars.allowed_cidrs` | `network` (`.vpc_cidr`) | `stacks/catalog/kubemarine/azure-vms.yaml` |
 | `vms` | `vars.resource_group_name` | `network` (`.resource_group_name`) | `stacks/catalog/kubemarine/azure-vms.yaml` |
 | `vms` | `vars.subnet_ids` | `network` (`.subnet_ids`) | `stacks/catalog/kubemarine/azure-vms.yaml` |
+| `vms` | `vars.backup_policies` | `backup` (`.policies`) | `stacks/catalog/kubemarine/azure-vms.yaml` |
 | `vms` | `vars.allowed_cidrs` | `network` (`.vpc_cidr`) | `stacks/catalog/kubemarine/azure-vms.yaml` |
 
 ## Requirements
@@ -35,6 +38,7 @@ No modules.
 
 | Name | Type |
 | ---- | ---- |
+| [azurerm_backup_protected_vm.vm](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/backup_protected_vm) | resource |
 | [azurerm_linux_virtual_machine.vm](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/linux_virtual_machine) | resource |
 | [azurerm_network_interface.vm](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/network_interface) | resource |
 | [azurerm_network_interface_security_group_association.vm](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/network_interface_security_group_association) | resource |
@@ -53,6 +57,8 @@ No modules.
 | <a name="input_ssh_public_key"></a> [ssh\_public\_key](#input\_ssh\_public\_key) | Public half of the SOPS-stored key (TF\_VAR\_ssh\_public\_key from sops exec-env) | `string` | n/a | yes |
 | <a name="input_subnet_ids"></a> [subnet\_ids](#input\_subnet\_ids) | IDs of the subnets, by subnet key | `map(string)` | n/a | yes |
 | <a name="input_vms"></a> [vms](#input\_vms) | VMs by name; roles are Kubemarine roles or empty; `instance_type` is the VM size | <pre>map(object({<br/>    roles         = optional(list(string), [])<br/>    instance_type = string<br/>    subnet        = string<br/>    volume_size   = optional(number, 50)<br/>  }))</pre> | n/a | yes |
+| <a name="input_backup_policies"></a> [backup\_policies](#input\_backup\_policies) | The `policies` output of `azure/backup`: resource group, vault name and policy ID per policy name | <pre>map(object({<br/>    resource_group_name = string<br/>    vault_name          = string<br/>    policy_id           = string<br/>  }))</pre> | `{}` | no |
+| <a name="input_backup_policy"></a> [backup\_policy](#input\_backup\_policy) | Name of the policy in `backup_policies` that backs up every VM of the group, or null for no backup | `string` | `null` | no |
 | <a name="input_cloud"></a> [cloud](#input\_cloud) | Cloud identifier, passed by Atmos from the stack context | `string` | `null` | no |
 | <a name="input_cost_tags"></a> [cost\_tags](#input\_cost\_tags) | Extra cost-allocation tags, for example `{ cost-center = "cc-1234", owner = "team-x" }`; the mandatory tags (`tenant`, `stage`, `environment`, `cloud`, `managed-by`) win over keys of the same name | `map(string)` | `{}` | no |
 | <a name="input_image"></a> [image](#input\_image) | Marketplace image of the VMs: publisher, offer, SKU and version | `object({ publisher = string, offer = string, sku = string, version = string })` | <pre>{<br/>  "offer": "ubuntu-24_04-lts",<br/>  "publisher": "Canonical",<br/>  "sku": "server",<br/>  "version": "latest"<br/>}</pre> | no |
