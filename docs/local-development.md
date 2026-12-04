@@ -498,10 +498,12 @@ task run -- atmos workflow destroy-infra -f customers/customer1/staging-terrafor
 Parallel-group dry-run does not execute child workflows; inspect them separately.
 `task test` downloads providers and `task test:render` renders charts; neither applies infrastructure.
 Failures leave already-created resources in place. Do not reuse a plan after state changes.
-The main deployment regenerates plans. To resume application installation from a known step, for example:
+The main deployment regenerates plans. To resume application installation from a known step, for example from the
+parallel group `releases` (Istio then Kiali, Argo CD, MinIO then Headlamp; Helm skips releases that are
+already up to date):
 
 ```bash
-task run -- atmos workflow deploy-platform -f customers/customer1/staging-terraform --from-step minio
+task run -- atmos workflow deploy-platform -f customers/customer1/staging-terraform --from-step releases
 ```
 
 Newer Floci attaches the k3s node to a Docker network of its VPC and manages it; `prepare` then never stops the node.
@@ -527,7 +529,8 @@ For local Floci HTTP 502, check proxy bypass. For slow Nexus startup, inspect
 A Helm release that fails with `context deadline exceeded` while its pod is still pulling an image (a slow first
 pull) needs more time, not a fix: raise `helm_timeout` (seconds; default 600, the lab stacks set 1200) in the
 stack's top-level `helmfile.vars` section, or per component in `components.helmfile.<name>.vars`, then resume the
-workflow from that step with `--from-step`.
+workflow from the failed step with `--from-step`. In the customer1 workflows, Istio, Kiali, Argo CD, MinIO and Headlamp
+belong to the step `releases`.
 A chart download that fails with `Client.Timeout exceeded while awaiting headers` (GitHub release assets sometimes
 answer slowly) is retried: a `prepare` hook of each release (`components/helmfile/warm-chart.sh`, shared through
 `components/helmfile/warm-chart-hook.yaml`) puts the chart into helm's content cache with up to 5 attempts
@@ -535,7 +538,7 @@ answer slowly) is retried: a `prepare` hook of each release (`components/helmfil
 from the cache. The cache is per checkout (`.local-runtime/home/.cache/helm/content`), so the first deploy of a new
 checkout downloads each chart once. Each attempt and its error are printed after `hook[prepare] logs |` (stdout only;
 helmfile drops a hook's stderr). If all attempts fail, the step fails with helm's own error: resume it with
-`--from-step`.
+`--from-step` (`releases` for the applications in that step).
 
 ## Lab internals
 
