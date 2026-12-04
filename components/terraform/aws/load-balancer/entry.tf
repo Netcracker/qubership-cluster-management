@@ -5,6 +5,13 @@ data "kubernetes_service_v1" "entry" {
     name      = var.entry_service.name
     namespace = var.entry_service.namespace
   }
+
+  lifecycle {
+    postcondition {
+      condition     = try(length(self.spec), 0) > 0
+      error_message = "Service ${var.entry_service.namespace}/${var.entry_service.name} not found: install envoy-gateway first (docs/deployment.md, \"Moving an existing AWS stack to the entry\")."
+    }
+  }
 }
 
 locals {
