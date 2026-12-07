@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest an improvement to cluster deployment or management
+title: "[Feat]: "
+labels: [enhancement]
+type: Feature
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem should we solve?
+    validations:
+      required: true
+  - type: textarea
+    id: desired-behavior
+    attributes:
+      label: What behavior would you like?
+      description: Mention the cloud or installation path if the request depends on it.
+    validations:
+      required: true

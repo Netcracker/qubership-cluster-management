@@ -1,0 +1,29 @@
+name: Bug report
+description: Report a problem with cluster deployment or management
+title: "[Bug]: "
+labels: [bug]
+type: Bug
+body:
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened, and what did you expect?
+      placeholder: The release timed out. I expected the workloads to become ready.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: How can we reproduce it?
+      description: Include the Atmos command or the step that failed. Add a short log excerpt if it helps.
+      placeholder: Stack, command, and failing step
+    validations:
+      required: true
+  - type: textarea
+    id: deployment-context
+    attributes:
+      label: Deployment context
+      description: Project version or commit, cloud or local emulator, and installation path.
+      placeholder: "Example: AWS staging, Kubemarine on VMs, commit abc1234"
+    validations:
+      required: false
