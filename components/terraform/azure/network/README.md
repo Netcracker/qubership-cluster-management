@@ -2,10 +2,6 @@
 
 Creates the resource group, the VNet and the subnets of an Azure stack.
 
-## Notes
-
-- A subnet with `public: false` has default outbound access turned off for VMs without a public IP.
-
 <!-- BEGIN_TF_DOCS -->
 ## Component dependencies
 

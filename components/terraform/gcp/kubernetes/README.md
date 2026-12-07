@@ -2,10 +2,6 @@
 
 Creates a GKE cluster on the regular release channel with Workload Identity and master authorized networks, and one node pool that runs under its own service account.
 
-## Notes
-
-- `deletion_protection` is on by default; set `deletion_protection: false` before a destroy.
-
 <!-- BEGIN_TF_DOCS -->
 ## Component dependencies
 

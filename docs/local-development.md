@@ -466,8 +466,8 @@ task ops -- prepare STACK=customer1-aws-staging
 Success confirms those services stopped, not that customer resources were deleted.
 Files and Docker volumes remain; run a successful destroy before stopping the environment.
 
-`task test` checks stacks, OpenTofu formatting and module validity (with `tofu test`), the Bash syntax and the
-operator Taskfile. `task test:render STACK=customer1-aws-staging` renders the Helmfile components.
+`task test` checks stacks (including that every `dependencies.components` entry names a component of the same stack),
+OpenTofu formatting and module validity (with `tofu test`), the Bash syntax and the operator Taskfile. `task test:render STACK=customer1-aws-staging` renders the Helmfile components.
 Passing these checks does not verify cloud APIs or application runtime health.
 
 ## Running the Floci lab

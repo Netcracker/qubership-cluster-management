@@ -2,10 +2,6 @@
 
 Creates an AKS cluster with one default node pool in a given subnet and a user-assigned identity, optionally with the Network Contributor role of that identity on the subnet.
 
-## Notes
-
-- Set `manage_network_role_assignment: false` only for emulators without the Azure RBAC APIs.
-
 <!-- BEGIN_TF_DOCS -->
 ## Component dependencies
 

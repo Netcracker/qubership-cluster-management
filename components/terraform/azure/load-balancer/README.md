@@ -2,10 +2,6 @@
 
 Creates a public Standard load balancer with one TCP rule, a health probe and a backend pool of explicitly listed private addresses.
 
-## Notes
-
-- Node pools managed by AKS are not discovered; the stack lists stable backend addresses.
-
 <!-- BEGIN_TF_DOCS -->
 ## Component dependencies
 

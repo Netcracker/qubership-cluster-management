@@ -1,0 +1,15 @@
+# One line per dependencies.components entry whose target is not a deployed component of the same stack (input:
+# `atmos describe stacks --format json`). `atmos validate stacks` accepts such an entry without a word. An entry
+# without `kind` names a component of the same kind, as in Atmos; an entry with `stack` points at another stack and is
+# not checked here; an entry without `component` names nothing and is skipped. Only deployed components count, on both
+# ends: an abstract one (metadata.type) or a disabled one (metadata.enabled: false) neither needs nor satisfies.
+# The line is built on the entry itself: yq evaluates an expression made only of variables even after select drops
+# its input.
+to_entries | .[] | .key as $stack | (.value.components // {}) as $c
+| $c | to_entries | .[] | .key as $kind | .value | to_entries | .[]
+| select(.value.metadata.type != "abstract" and .value.metadata.enabled != false) | .key as $name
+| (.value.dependencies.components // []) | .[] | select(.stack == null and .component != null)
+| (.kind // $kind) as $k | .component as $t
+| .line = $stack + ": " + $kind + "/" + $name + " needs " + $k + "/" + $t + ", which is not in the stack"
+| .target = ($c | .[$k] // {} | .[$t])
+| select(.target == null or .target.metadata.type == "abstract" or .target.metadata.enabled == false) | .line

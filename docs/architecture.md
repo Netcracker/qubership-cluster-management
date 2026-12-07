@@ -148,6 +148,13 @@ so `task lab:deploy` approves them and a direct `atmos workflow` run asks. No cu
 - `metadata.inherits` is Atmos component configuration inheritance. Kubemarine VM groups inherit settings from an abstract VM component.
 - `metadata.component: aws/network` maps a logical component to its implementation directory.
 - `!terraform.state network subnet_ids` reads an input dependency from network state. It does not create the network automatically.
+- `dependencies.components` on a component declares a dependency that no output carries, for example kiali on the istio
+  release or ingress-wait on nginx and traefik. `atmos describe dependents` and the component README tables read it;
+  our workflows do not use it for ordering. It is declared per component: a component's own list replaces a list set
+  for a whole kind (`helmfile.dependencies`) without a word. `task test` fails when an entry names a component that a
+  stack lacks, or only has as an abstract or disabled component.
+  The cluster itself is not declared: it is `kubernetes` or `kubemarine` depending on the stack, and is reached through
+  the stack's kubeconfig.
 - Workflow `steps` define execution order. Calling another workflow executes its steps rather than inheriting its YAML.
   The stack is passed to child Atmos commands; each internal workflow defines its own steps.
 - `needs` in a parallel group refers to sibling steps. Helmfile `needs` refers to Helm releases.
@@ -406,6 +413,7 @@ Do not run concurrent workflows against the same stack. Team use requires a sepa
 - Customer: add defaults and final stack manifests importing the required catalogs.
 - Environment: add a YAML manifest under the customer's cloud directory with distinct stage, workspace, and kubeconfig.
 - OpenTofu component: add a root module, catalog, stack import, and workflow steps respecting its dependencies.
+  Declare in the catalog, with `dependencies.components`, any component it needs that no `!terraform.state` names.
 - Helm component: add a Helmfile/values directory, parameter catalog, stack import, and workflow step.
 - Additional cluster in one environment: first extend stack identity and state/kubeconfig separation to prevent collisions.
 

@@ -20,9 +20,14 @@ purpose() {
     END { exit (bad || !text) ? 1 : 0 }' "$1/README.md"
 }
 
-# The "Component dependencies" table of component $2 (kind $1); $3 is the text when the catalog declares none.
+# The "Component dependencies" table of component $2 (kind $1); $3 is the text when the catalog declares none. $4, when
+# set, is the "Declared in" cell of a first row for the cluster: the cluster instance is `kubernetes` or `kubemarine`
+# depending on the stack, so the catalog cannot name it and declares it nowhere.
 deps() {
-  rows=$(for f in $catalog; do FILE=$f KIND=$1 COMPONENT=$2 yq -r --from-file docs/deps.yq "$f"; done)
+  rows=$(
+    [ -z "${4:-}" ] || echo "| every instance | $4 | the Kubernetes cluster of the stack (component \`kubernetes\` or \`kubemarine\`) | — |"
+    for f in $catalog; do FILE=$f KIND=$1 COMPONENT=$2 yq -r --from-file docs/deps.yq "$f"; done
+  )
   if [ -n "$rows" ]; then
     printf '| Instance | Declared in | Needs component (output) | Catalog file |\n| --- | --- | --- | --- |\n%s\n' "$rows"
   else
@@ -47,7 +52,10 @@ for m in $(find components/terraform -name versions.tf -not -path '*/.terraform/
   purpose "$m" "$title" || fail "$m/README.md needs \"# $title\" and a hand-written purpose before the generated block"
   rm -rf "$work" && mkdir -p "$work"
   tar -C "$m" --exclude=.terraform -cf - . | tar -C "$work" -xf -
-  deps terraform "$title" "$none" > "$work/.docs-deps.md"
+  cluster=
+  # shellcheck disable=SC2016 # the backticks are Markdown, not a command substitution
+  grep -q '^variable "kubeconfig_path"' "$m/variables.tf" 2>/dev/null && cluster='`vars.kubeconfig_path`'
+  deps terraform "$title" "$none" "$cluster" > "$work/.docs-deps.md"
   if [ "$mode" = check ]; then
     terraform-docs -c "$PWD/docs/docs-lint/terraform-docs.yml" --output-check "$work" > /dev/null 2>&1 || fail "$m/README.md is out of date"
   else
@@ -89,7 +97,8 @@ for m in $(find components/helmfile -mindepth 1 -maxdepth 1 -type d | LC_ALL=C s
     echo
     echo '## Component dependencies'
     echo
-    deps helmfile "$name" 'None declared in the stack catalog.'
+    # shellcheck disable=SC2016 # the backticks are Markdown, not a command substitution
+    deps helmfile "$name" 'None declared in the stack catalog.' '`KUBECONFIG` of the stack'
   } > "$work/block.md"
   inject "$m/README.md" CATALOG_DOCS "$work/block.md" > "$work/README.md"
   if [ "$mode" = check ]; then
