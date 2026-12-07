@@ -10,3 +10,17 @@ output "vms" {
     }
   ]
 }
+
+output "disks" {
+  description = "Data disks by VM name, ordered by slot: key, slot, mount path and the stable device path in the guest"
+  value = {
+    for name, keys in local.vm_disk_keys : name => [
+      for k in keys : {
+        key        = k
+        slot       = local.vm_disks[name][k].slot
+        mount_path = local.vm_disks[name][k].mount_path
+        device     = "/dev/disk/by-id/google-${k}"
+      }
+    ]
+  }
+}

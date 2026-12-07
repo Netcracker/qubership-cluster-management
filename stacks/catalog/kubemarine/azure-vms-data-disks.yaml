@@ -1,0 +1,25 @@
+# Data disks for the node VM group (docs/vm-installation.md): an etcd disk on each control plane and a containerd disk
+# on every node, formatted and mounted by `task -d local vms:disks` before Kubemarine. Opt-in: import this file after
+# catalog/kubemarine/azure-vms in a new stack. An installed cluster without data disks must not import it.
+# A VM's data_disks replaces the group map, so the control planes repeat containerd next to etcd. A stack changes a
+# size here (workers) and under vms.<control plane>.data_disks.
+# The etcd disks set caching: None: etcd is fsync-bound and Azure recommends no host caching for write-heavy disks.
+components:
+  terraform:
+    vms:
+      vars:
+        data_disks:
+          containerd: { size_gb: 100, slot: 1, mount_path: /var/lib/containerd }
+        vms:
+          control-plane-1:
+            data_disks:
+              etcd: { size_gb: 20, slot: 0, mount_path: /var/lib/etcd, caching: None }
+              containerd: { size_gb: 100, slot: 1, mount_path: /var/lib/containerd }
+          control-plane-2:
+            data_disks:
+              etcd: { size_gb: 20, slot: 0, mount_path: /var/lib/etcd, caching: None }
+              containerd: { size_gb: 100, slot: 1, mount_path: /var/lib/containerd }
+          control-plane-3:
+            data_disks:
+              etcd: { size_gb: 20, slot: 0, mount_path: /var/lib/etcd, caching: None }
+              containerd: { size_gb: 100, slot: 1, mount_path: /var/lib/containerd }

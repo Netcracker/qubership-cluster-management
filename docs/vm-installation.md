@@ -27,7 +27,8 @@ Managed clusters (the EKS, AKS, and GKE stacks) are unchanged and still pull cha
 |---|---|---|
 | `network` | VPC or VNet with a public subnet for the jump host and private subnets for everything else | `atmos terraform apply network` |
 | `open-access` | Jump host, then a SOCKS tunnel through it on `127.0.0.1:1080` | `workflow open-access` |
-| `nodes` | Cluster node VMs | `atmos terraform apply vms` |
+| `nodes` | Cluster node VMs with their data disks | `atmos terraform apply vms` |
+| `disks` | Between `nodes` and `nexus`: data disks formatted (XFS) and mounted on the nodes, so that etcd and containerd get their own disks; ends with nothing to do when the stack declares no data disks ([opt-in](#data-disks)) | `task -d local vms:disks` |
 | `nexus` | Nexus VM, Nexus installed from the bundle, bundle uploaded | `workflow deploy-nexus` |
 | `kubemarine` | `cluster.yaml` generated from the VM outputs; `kubemarine install` runs in the operator environment through the jump host | `atmos terraform apply kubemarine` |
 | `access` | kubeconfig taken from the first control-plane node; the API is reached through the tunnel | `task -d local prepare-vms` |
@@ -252,7 +253,82 @@ What the default catalogs create:
 | Jump host | t3.small, public subnet | Standard_B2s, public subnet |
 | Nexus | m5.large, 200 GB disk, private | Standard_D2s_v5, 200 GB disk, private |
 | 3 control-plane + 2 worker nodes | m5.xlarge each, private | Standard_D4s_v5 each, private |
-| Approximate cost (list prices of 2026-11-04) | about $1.1 per hour | about $1.3 per hour |
+| Node data disks (only with the `-data-disks` catalog, see [Data disks](#data-disks)) | etcd 20 GB on each control plane, containerd 100 GB on each node (560 GB in all) | same |
+| Approximate cost (list prices of 2026-11-04, without the data disks) | about $1.1 per hour | about $1.3 per hour |
+
+### Data disks
+
+etcd and containerd can keep their data on their own disks, not on the OS disk: a full image store then cannot stop
+etcd. Data disks are opt-in. The node catalogs (`catalog/kubemarine/aws-vms`, `azure-vms`, `gcp-vms`) declare none, so
+a stack that imports only them gets the nodes as before. To use data disks, import the fragment of the cloud after the
+node catalog (Atmos deep-merges the maps of the imports in order):
+
+```yaml
+import:
+  - catalog/kubemarine/aws-vms
+  - catalog/kubemarine/aws-vms-data-disks   # or azure-vms-data-disks, gcp-vms-data-disks
+```
+
+The customer1 Kubemarine stack examples for AWS and Azure import it, and their workflows run the `disks` step. There
+is no Kubemarine workflow for GCP: the GCP stacks do not import `gcp-vms-data-disks`, and a GCP stack that does must
+run `task -d local vms:disks` itself after `nodes` and before `nexus` and `kubemarine`, as the AWS and Azure workflows
+do. The fragment declares the disks under `data_disks` (all nodes) and `vms.<name>.data_disks` (a VM's map replaces
+the group's, so the control planes list both disks). On Azure the etcd disks set `caching: None`: etcd is bound by fsync, and Azure recommends no host caching for
+write-heavy disks.
+
+| Disk | VMs | Size | Slot | Mounted at |
+|---|---|---|---|---|
+| `etcd` | control planes | 20 GB | 0 | `/var/lib/etcd` |
+| `containerd` | every node | 100 GB | 1 | `/var/lib/containerd` |
+
+The jump host and Nexus have none. To change a size, override `size_gb` in the stack, for the workers under
+`components.terraform.vms.vars.data_disks` and for each control plane under its `vms.<name>.data_disks`. The type is
+the cloud's default SSD class; the component README lists the other settings and which changes replace a disk.
+
+The `disks` step (`task -d local vms:disks`) runs [bundle/vm-disks.sh](../bundle/vm-disks.sh) as root on each node
+through the jump host. It finds each disk by its stable path from the `disks` output of the node group (AWS by volume
+ID, Azure by LUN, GCP by device name), formats a blank one with XFS and the label `qcm-data`, adds it to `/etc/fstab`
+by UUID and mounts it. A second run changes nothing. It checks every disk before it formats any and stops without
+changes when a device has a partition table, a file system other than XFS or an XFS file system without the
+`qcm-data` label (a disk of another system), belongs to a mounted file system (the OS disk included), when
+`/etc/fstab` already mounts something else at the path, or when the path is not empty. A line for the disk that is
+already in `/etc/fstab` must carry the options the script writes (the script prints them when they differ); replace
+them in the line and run the step again. Before it adds a line to `/etc/fstab` it keeps the previous file once per
+run as `/etc/fstab.vm-disks.<UTC time>.bak`.
+
+At boot the disk is mounted like any other `/etc/fstab` entry, and containerd and kubelet start only after it is
+mounted. A missing data disk does not stop the node: the mount has `nofail`, so SSH stays available, but the node
+stays out of the cluster instead of writing to the OS disk; check the disk in the cloud console and with `lsblk` on
+the node.
+
+Without data disks in the stack the step does nothing: for each node it prints `No data disks to mount on <node>.` and
+exits with 0, so a re-run of `deploy-vm` on an installed cluster without data disks still passes.
+
+A disk with the label `qcm-data` but without a line of this script in `/etc/fstab` can hold data of an earlier install.
+This happens when a VM is replaced (for example a changed image or boot disk type) while its data volumes, which are
+separate resources, survive and are attached to the new VM. Before the step mounts such a disk, it mounts it read-only
+on a temporary directory under `/run`, looks for files and unmounts it again before it formats or mounts anything (like any mount, the read-only
+mount replays the XFS log of a disk that was cut off mid-write). A disk with files is refused: `... holds data from an earlier install; not touched. Set VM_DISKS_REUSE=1 to mount
+it as it is.` To mount it anyway, run the step with the flag (only empty or `1` is accepted):
+
+```bash
+VM_DISKS_REUSE=1 task -d local secrets:exec STACK="$stack" -- task -d local vms:disks STACK="$stack"
+```
+
+Reuse is right for a containerd disk, or for the disk of a node that is only restarted or whose VM was replaced with the
+same role and cluster membership, when you want its content back. It is wrong for the etcd disk of a replaced control
+plane: it holds the member ID and data of the previous node, and joining the new node on it fails late or starts etcd
+from stale data. Wipe such a disk (`wipefs -a` on the node, after checking the device) or recreate it, then run the
+step without the flag. The flag applies to every disk of every node in the stack: when a replaced control plane keeps
+its containerd disk and you run the step with the flag, wipe its etcd disk first, or the flag mounts the old etcd data
+too.
+
+Upgrade note for installed clusters. Data disks are not added to a stack unless it imports the fragment; pulling this
+change into an installed cluster without importing it plans no disks, and `deploy-vm` keeps working. Moving an
+installed cluster to data disks is a migration, not an upgrade: the paths already hold data, and the step refuses
+them. Add the fragment, apply `vms`, then for each node in turn (one control plane at a time, so etcd keeps its
+quorum) drain it, stop the service, copy the directory onto the new disk, mount the disk at the path (the step can
+do the formatting and the `/etc/fstab` line only on an empty path) and start the service again.
 
 Always finish with [section 7](#7-destroy).
 
@@ -310,6 +386,7 @@ Expected durations; most of the time is Kubemarine and the bundle upload:
 | `network` | 1–2 min |
 | `open-access` | 2–4 min |
 | `nodes` | 2–4 min |
+| `disks` | 1–2 min |
 | `nexus` (2.4 GB uploaded through the tunnel) | 10–40 min, depends on the upload speed |
 | `kubemarine` | 30–60 min |
 | `access` | 1–5 min |
@@ -437,6 +514,11 @@ the resource group is gone (`az group list -o table`) and delete the service pri
 | SSH `REMOTE HOST IDENTIFICATION HAS CHANGED` after VMs were recreated | Delete `.local-runtime/known_hosts-$stack`. |
 | Nexus upload fails | Check that `.local-runtime/bundle/nexus.tar.gz` exists. On the VM: `systemctl status nexus`, `/opt/sonatype-work/nexus3/log/nexus.log`. |
 | Kubemarine fails on packages or images | Nexus is not fully loaded: rerun `task -d local nexus:load` with access open, then reinstall with `-replace=terraform_data.install`. |
+| `disks`: `... is not empty` or `... not touched` | The node already has data at the path or on the disk; see [Data disks](#data-disks). Nothing was formatted. |
+| `disks`: `Cannot read the data disks` or `Data disks declared by vms of stack ... differ from its state (nodes: ...): apply vms first.` | Apply `vms` first; the state of `vms` does not match the data disks the stack declares, or Atmos could not read its `disks` output. |
+| `disks`: `... holds data from an earlier install; not touched.` | A disk labelled `qcm-data` has files and no line in `/etc/fstab`. Reuse it with `VM_DISKS_REUSE=1`, or wipe it; see [Data disks](#data-disks). |
+| `disks`: `Another run of vm-disks is in progress` | Wait for the other run; the lock is `/run/vm-disks.lock` on the node. |
+| Node `NotReady` after a reboot, containerd inactive | Its data disk was not attached in time: check it in the cloud console and with `lsblk`, then `mount -a` and `systemctl start containerd kubelet`. |
 | Kubemarine fails otherwise | The apply output and `.local-runtime/kubemarine/$stack/dump/debug.log`; for a run through `logs:run`, the `-failed` archive in `.local-runtime/logs/`. |
 | A run failed and you need the logs | `.local-runtime/logs/<stack>-…-failed.tar.gz` (`task -d local logs:run`, [Run logs](#run-logs)); run the failed command again through `logs:run` if it was not. |
 | Application pod `ImagePullBackOff` | The image is missing from `app_images` in the manifest, or its registry is new: rebuild, reload, and reinstall `kubemarine` so containerd gets the mirror. |

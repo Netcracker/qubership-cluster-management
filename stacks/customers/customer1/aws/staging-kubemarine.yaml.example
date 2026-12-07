@@ -3,6 +3,7 @@ import:
   - catalog/aws/network
   - catalog/aws/backup
   - catalog/kubemarine/aws-vms
+  - catalog/kubemarine/aws-vms-data-disks
   - catalog/kubemarine/install
   - catalog/kubemarine/offline
   - catalog/helmfile/argocd

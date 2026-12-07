@@ -17,6 +17,10 @@ workflows:
     # so parallel applies would run against each other's state.
     - name: nodes
       command: terraform apply vms -auto-approve
+    # Before Kubemarine: etcd and containerd must start on their data disks.
+    - name: disks
+      type: shell
+      command: task -d local vms:disks STACK=customer1-azure-staging-kubemarine
     - name: nexus
       command: workflow deploy-nexus -f customers/customer1/kubemarine/azure
     - name: kubemarine
