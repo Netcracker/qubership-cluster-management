@@ -56,7 +56,7 @@ Edit the [Dockerfile](../Dockerfile); `task image` (or any task that starts the 
 
 ## Bumping a tool by hand
 
-[Dependabot](../.github/dependabot.yml) does not see the tool versions: the versions and checksums are plain `ARG`s,
+[Renovate](../renovate.json) does not see the tool versions: the versions and checksums are plain `ARG`s,
 not a package manifest. The same goes for `devbox.lock`. To bump a tool:
 
 1. Change `<TOOL>_VERSION` in the [Dockerfile](../Dockerfile).
@@ -66,12 +66,17 @@ not a package manifest. The same goes for `devbox.lock`. To bump a tool:
    check the build.
 4. Task and the other Devbox packages: `devbox update <package>` (or `devbox update` for all) rewrites `devbox.lock`;
    commit it with `devbox.json`. Keep `devbox-version` in `.github/workflows/*.yml` in step with the local Devbox.
-5. Images inside Taskfiles, which Dependabot does not see either, are two variables of the
+5. Images inside Taskfiles, which Renovate does not see either, are two variables of the
    [Taskfile](../Taskfile.yml). `SYSTEM_IMAGES` of `lab:cache-warm` lists the k3s system images
    `rancher/mirrored-coredns-coredns`, `mirrored-metrics-server` and `mirrored-pause`; change them together with the
    k3s version of Floci, whose image is in [local/compose.yml](../local/compose.yml). `ALPINE_IMAGE` serves the
    warm-up, `lab:release` and the Docker queries of [local/lab-env.sh](../local/lab-env.sh); it keeps the digest of
-   `local/lab/Dockerfile`, which Dependabot updates.
+   `local/lab/Dockerfile`, which Renovate updates. Renovate also skips the scanner images of
+   [compose.lint.yml](../compose.lint.yml) (Trivy, tflint, yamllint), because their registry prefix
+   `${LINT_REGISTRY:-...}` is a variable: change their tag and digest there by hand.
+6. Renovate does not read the images inside a `kubernetes_manifest` block either: the `nginx` image of
+   [manifest-wait](../components/terraform/kubernetes/manifest-wait/main.tf) is bumped by hand. Keep it on the tag of
+   [nginx](../components/terraform/kubernetes/nginx/main.tf), which Renovate updates.
 
 ## Image notes
 

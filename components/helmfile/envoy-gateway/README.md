@@ -24,7 +24,7 @@ Service.
 - New version: set `chart_version` and `chart_digest` in `stacks/catalog/helmfile/envoy-gateway.yaml` and `version`
   and `digest` in `crds.yaml`, run `task envoy-gateway:crds`, review the change of the generator output and commit
   it. A pin bump alone fails `task test`, which compares the charts with what the task writes and checks that no
-  release grows above 800 KiB (then move a CRD to another list of `crds.yaml`). Dependabot updates neither file.
+  release grows above 800 KiB (then move a CRD to another list of `crds.yaml`). Renovate updates neither file.
 - Moving a CRD. A CRD moved to another list of `crds.yaml` stays in the cluster (keep) with the ownership annotations
   of its old release, and the new release refuses it ("invalid ownership metadata"). Before the next `helmfile apply`
   of a running cluster, hand it to the new release:

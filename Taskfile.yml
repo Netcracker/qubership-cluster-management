@@ -37,7 +37,7 @@ vars:
   RELEASE_IMAGE: qcm-tools:local
   LAB_IMAGE: qcm-floci-lab:local
   # Small helper containers (cache warm-up, lab:release, local/lab-env.sh gets it as QCM_ALPINE_IMAGE). Keep the
-  # digest of local/lab/Dockerfile, which Dependabot updates.
+  # digest of local/lab/Dockerfile, which Renovate updates.
   ALPINE_IMAGE: alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
   # The base of the tools image (Dockerfile); test:vm-disks runs the node script on it.
   UBUNTU_IMAGE: ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8
