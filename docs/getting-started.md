@@ -47,7 +47,7 @@ docker compose version
 Expected: Docker client and server available, server version 28 or later and Compose 2.33.1 or later (the lab
 networks use `gw_priority`), OSType `linux`.
 
-Install [Devbox](https://www.jetify.com/devbox/docs/installing_devbox/) and Git if absent.
+Install [Devbox](https://github.com/jetify-com/devbox#installing-devbox) and Git if absent.
 `devbox shell` in the repository brings the developer tools from [devbox.json](../devbox.json): Task and the GitHub CLI.
 
 ## 2. The tools
