@@ -299,6 +299,38 @@ cmd_prepare_vms() {
     echo "$stack is ready. Kubeconfig: $kubeconfig"
 }
 
+# --- Run logs (task -d local logs:run): the parts Task cannot do ----------------------------------------------------
+
+# Runs COMMAND with its output on the console and in LOG; returns its exit code. Ctrl-C stops the command, not the log
+# collection that the task runs afterwards: this shell and tee ignore it, the command does not.
+cmd_console() { # log command...
+    local log=$1 code; shift
+    (($#)) || die 'Usage: task -d local logs:run STACK=<stack> -- <command>'
+    trap 'echo "Interrupted: collecting logs" >&2' INT
+    set +e
+    # tee ignores Ctrl-C: it must stay up until the command (OpenTofu writing its state) has finished.
+    "$@" 2>&1 | (trap '' INT; exec tee "$log")
+    code=${PIPESTATUS[0]}
+    set -e
+    return "$code"
+}
+
+# VM stacks while the jump host exists (after a failure it usually does): Nexus and node service logs into DIR.
+cmd_collect_vms() { # stack dir
+    local stack=$1 dir=$2 name address; check_stack "$stack"
+    vm_context "$stack"; ssh_setup "$stack"
+    if [[ -n $NEXUS ]]; then
+        mkdir -p "$dir/nexus"
+        through_jump "$NEXUS" 'sudo systemctl status nexus --no-pager; sudo tail -n 5000 /opt/sonatype-work/nexus3/log/nexus.log' \
+            >"$dir/nexus/nexus.log" 2>&1 </dev/null || true
+    fi
+    jq -r '.[] | .name + " " + .internal_address' <<<"${NODES:-[]}" | while read -r name address; do
+        mkdir -p "$dir/nodes"
+        through_jump "$address" 'sudo journalctl -u containerd -u kubelet --no-pager -n 3000' \
+            >"$dir/nodes/$name.log" 2>&1 </dev/null || true
+    done
+}
+
 case ${1:-} in
     prepare) cmd_prepare "${2:-}" ;;
     prepare-azure) cmd_prepare_azure "${2:-}" ;;
@@ -308,6 +340,8 @@ case ${1:-} in
     nexus-load) cmd_nexus_load "${2:-}" ;;
     prepare-vms) cmd_prepare_vms "${2:-}" ;;
     ssh) shift; cmd_ssh "$@" ;;
+    console) shift; cmd_console "$@" ;;
+    collect-vms) cmd_collect_vms "${2:-}" "${3:-}" ;;
     *) cat >&2 <<'EOF'
 Usage: local/lab.sh <command>
 The Bash part of the operator tasks; run them through local/Taskfile.yml (`task -d local --list`):
@@ -320,6 +354,9 @@ VM installation (docs/vm-installation.md); SSH commands need the stack secrets (
   nexus-load STACK       create the Nexus repositories and upload the bundle (through the tunnel)
   prepare-vms STACK      after kubemarine: kubeconfig from the control plane, API through the tunnel
   ssh STACK ADDRESS [CMD] shell or command on a private VM through the jump host
+Run logs (parts of task -d local logs:run, which collects and uploads the archive):
+  console LOG CMD...     run CMD with its output on the console and in LOG; Ctrl-C does not stop the caller
+  collect-vms STACK DIR  Nexus and node service logs of a VM stack into DIR, through the jump host
 EOF
        exit 2 ;;
 esac

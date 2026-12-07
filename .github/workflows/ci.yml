@@ -154,6 +154,15 @@ jobs:
           # VARS is a list of Task variables (CLOUD=aws CUSTOMER=customer1): word splitting is intended.
           # shellcheck disable=SC2086
           devbox run -- task e2e IMAGE="$IMAGE" $VARS
+      # The deploy and destroy steps of task e2e write one archive each (task -d local logs:run) into the checkout.
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-${{ matrix.stack }}-attempt${{ github.run_attempt }}
+          path: .local-runtime/logs/*.tar.gz
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Diagnostics
         if: failure()
         env:
