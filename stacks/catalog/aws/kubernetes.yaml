@@ -35,8 +35,8 @@ components:
           force_update_version: false
           auto_repair: false
           kubelet_config:
-            kubeReserved: {cpu: 200m, memory: 1210Mi}
-            systemReserved: {cpu: 300m, memory: 1280Mi}
+            kubeReserved: { cpu: 200m, memory: 1210Mi }
+            systemReserved: { cpu: 300m, memory: 1280Mi }
             evictionHard:
               memory.available: 500Mi
               nodefs.available: "10%"
