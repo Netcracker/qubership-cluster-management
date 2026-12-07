@@ -54,17 +54,17 @@ components:
     # of the lab, a stack sets its own.
     argocd:
       vars:
-        route: {hostnames: [argocd.localhost], service: argocd-server, port: 80}
+        route: { hostnames: [argocd.localhost], service: argocd-server, port: 80 }
     kiali:
       vars:
-        route: {hostnames: [kiali.localhost], service: kiali, port: 20001}
+        route: { hostnames: [kiali.localhost], service: kiali, port: 20001 }
     minio:
       vars:
-        route: {hostnames: [minio.localhost], service: minio-console, port: 9001}
+        route: { hostnames: [minio.localhost], service: minio-console, port: 9001 }
     headlamp:
       vars:
-        route: {hostnames: [headlamp.localhost], service: headlamp, port: 80}
+        route: { hostnames: [headlamp.localhost], service: headlamp, port: 80 }
     traefik:
       vars:
         # Hosts that traefik serves behind the entry (its Ingress resources).
-        route: {hostnames: [apps.localhost, "*.apps.localhost"], service: traefik, port: 80}
+        route: { hostnames: [apps.localhost, "*.apps.localhost"], service: traefik, port: 80 }

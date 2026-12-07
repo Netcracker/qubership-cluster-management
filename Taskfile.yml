@@ -565,9 +565,9 @@ tasks:
         bad=$({{.X}} yq ea -o=csv '[select(.kind != null) | .metadata.name] as $have | load("{{.CFG}}")
         | [.charts[][] | select(. as $n | $have | any_c(. == $n) | not)] | unique' {{.ALL}}) || exit 1;
         test -z "$bad" || { echo "envoy-gateway:crds: listed in {{.CFG}} but not in the chart: $bad"; exit 1; }
-      - for: {var: CRD_CHARTS}
+      - for: { var: CRD_CHARTS }
         task: envoy-gateway:crds:chart
-        vars: {CHART: '{{.ITEM}}', CFG: '{{.CFG}}', OUT: '{{.OUT}}', ALL: '{{.ALL}}'}
+        vars: { CHART: '{{.ITEM}}', CFG: '{{.CFG}}', OUT: '{{.OUT}}', ALL: '{{.ALL}}' }
 
   envoy-gateway:crds:chart:
     internal: true
@@ -603,13 +603,13 @@ tasks:
       - >-
         {{.X}} yq -e '.version == load("{{.CATALOG}}").components.helmfile.envoy-gateway.vars.chart_version' {{.CFG}} >/dev/null ||
         { echo "test:crds: version of {{.CFG}} differs from chart_version of {{.CATALOG}}"; exit 1; }
-      - for: {var: CRD_CHARTS}
+      - for: { var: CRD_CHARTS }
         cmd: >-
           {{.X}} yq ea -e '[select(.kind == "CustomResourceDefinition" and .metadata.annotations["helm.sh/resource-policy"] != "keep")]
           | length == 0' {{.CHARTS_DIR}}/{{.ITEM}}/templates/crds.yaml >/dev/null ||
           { echo "test:crds: a CRD of {{.ITEM}} has no helm.sh/resource-policy: keep"; exit 1; }
       # Helm stores the chart files (base64) and the manifest, gzipped and base64-encoded: an estimate of the Secret.
-      - for: {var: CRD_CHARTS}
+      - for: { var: CRD_CHARTS }
         cmd: >-
           kib=$({ cat {{.CHARTS_DIR}}/{{.ITEM}}/Chart.yaml {{.CHARTS_DIR}}/{{.ITEM}}/templates/crds.yaml | base64 | tr -d '\n';
           cat {{.CHARTS_DIR}}/{{.ITEM}}/templates/crds.yaml; } | gzip -9 | base64 | tr -d '\n' | wc -c | awk '{print int($1 / 1024)}');
@@ -620,7 +620,7 @@ tasks:
       - '! grep -l "{{"{{"}}" {{.CHARTS_DIR}}/crds-*/templates/crds.yaml || { echo "test:crds: {{"{{"}} in a vendored CRD"; exit 1; }'
       - defer: rm -rf .local-runtime/crds-check
       - task: envoy-gateway:crds
-        vars: {OUT: .local-runtime/crds-check}
+        vars: { OUT: .local-runtime/crds-check }
       - >-
         diff -r .local-runtime/crds-check {{.CHARTS_DIR}} -x entry -x route >/dev/null ||
         { echo "test:crds: the CRD charts differ from the pinned chart and {{.CFG}}: run task envoy-gateway:crds"; exit 1; }

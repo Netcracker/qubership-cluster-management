@@ -99,8 +99,8 @@ CUSTOMER=customer2` deploys, checks and destroys it, and `task lab:destroy CUSTO
 
 ## AWS application endpoints
 
-Slot 0 (other slots: their ports, `task lab:env`): Floci UI http://127.0.0.1:4500; the ALB forwards to the entry Gateway, whose
-HTTPRoutes serve http://argocd.localhost, http://kiali.localhost, http://minio.localhost, and http://headlamp.localhost
+Slot 0 (other slots: their ports, `task lab:env`): Floci UI `http://127.0.0.1:4500`; the ALB forwards to the entry Gateway, whose
+HTTPRoutes serve `http://argocd.localhost`, `http://kiali.localhost`, `http://minio.localhost`, and `http://headlamp.localhost`
 (slot N: `:QCM_LAB_ALB_PORT` after the host name).
 Nexus uses a dynamic host port discovered by OpenTofu ([Nexus readiness](#nexus-readiness-details)); do not
 hardcode 30000.
