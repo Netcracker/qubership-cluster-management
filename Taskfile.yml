@@ -378,9 +378,9 @@ tasks:
       FIXTURES: local/lab/seed-existing
     cmds:
       - '{{.X}} tofu fmt -check -recursive {{.FIXTURES}}'
-      - for: {var: FIXTURES, split: ' '}
+      - for: { var: FIXTURES, split: ' ' }
         task: test:module
-        vars: {MODULE: '{{.ITEM}}'}
+        vars: { MODULE: '{{.ITEM}}' }
 
   test:scripts:
     desc: Check the syntax of the Bash scripts

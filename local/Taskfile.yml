@@ -155,12 +155,12 @@ tasks:
   assert:private:
     desc: 'STACK = customer1-aws-staging-private: no Internet gateway or public route table, VPC endpoints present, load balancer internal'
     dir: '{{.REPO}}'
-    requires: {vars: [STACK]}
+    requires: { vars: [STACK] }
     cmds:
       - task: assert:state
-        vars: {COMPONENT: network}
+        vars: { COMPONENT: network }
       - task: assert:state
-        vars: {COMPONENT: load-balancer}
+        vars: { COMPONENT: load-balancer }
       - task: assert:check
         vars:
           COMPONENT: network
@@ -180,7 +180,7 @@ tasks:
   assert:existing:
     desc: 'STACK = customer1-aws-staging-existing: none of the seed''s resource types in network, kubernetes and nexus; outputs equal the seed values (QCM_SEED_*)'
     dir: '{{.REPO}}'
-    requires: {vars: [STACK]}
+    requires: { vars: [STACK] }
     vars:
       # What the owner made; the stack must only read it.
       FORBIDDEN: '"aws_vpc", "aws_subnet", "aws_eks_cluster", "aws_iam_role", "aws_kms_key", "aws_iam_openid_connect_provider", "aws_security_group"'
@@ -190,7 +190,7 @@ tasks:
     cmds:
       - for: [network, kubernetes, nexus]
         task: assert:state
-        vars: {COMPONENT: '{{.ITEM}}'}
+        vars: { COMPONENT: '{{.ITEM}}' }
       - for: [network, kubernetes, nexus]
         task: assert:check
         vars:
