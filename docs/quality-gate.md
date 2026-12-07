@@ -23,6 +23,7 @@ values of their `tofu test` files or of the staging stacks): `aws|azure|gcp/vms`
 on its own.
 
 **Not covered.**
+
 - Git-ignored runtime data: emulator data (`local/floci-data`, `local/floci-azure-data`, `local/backups`),
   `.local-runtime`, `.devbox` and local OpenTofu state (`*.tfstate*`, `terraform.tfstate.d`) are skipped in
   `trivy.yaml`, because they hold the emulators' own keys and Trivy does not read `.gitignore`. Trivy's built-in
@@ -48,6 +49,7 @@ repository with the images pushed under `terraform-linters/tflint`, `aquasec/tri
 `pipelinecomponents/yamllint`.
 
 **Accepted findings.** An exception is explicit, time-limited and recorded in the repository.
+
 - OpenTofu: inline, on the one resource, with a reason comment and `#trivy:ignore:<ID>:exp:<date>`. A new resource
   with the same problem, even in the same file, fails the gate.
 - Dockerfiles: `.trivyignore.yaml` (path, reason, `expired_at`).
@@ -92,6 +94,7 @@ Checked against the AWS provider pinned in the lock files (6.70 for `aws/nexus`,
 | `vpc_config`: `endpoint_private_access`, `public_access_cidrs` | In place | See the section above for the empty default |
 
 Before the apply:
+
 - Nexus: back up the blob store and the database (`/opt/sonatype-work/nexus3`) with Nexus' own backup task, or copy the
   directory off the instance, and restore it on the new one. If the blob store sits on the root volume, it is lost
   otherwise.
@@ -100,4 +103,3 @@ Before the apply:
   instance is still recreated, but with its data).
 - Run `tofu plan` and check that only the listed resources are replaced. Do not apply on a stack whose Nexus holds the
   only copy of artifacts.
-
