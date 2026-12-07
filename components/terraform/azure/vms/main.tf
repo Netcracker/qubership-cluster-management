@@ -89,3 +89,17 @@ resource "azurerm_linux_virtual_machine" "vm" {
     Role = join(",", concat([var.name], each.value.roles))
   })
 }
+
+# Every VM of the group protected by the policy `backup_policy`. Destroy the VMs before the vault of azure/backup.
+locals {
+  backup = var.backup_policy != null ? var.backup_policies[var.backup_policy] : null
+}
+
+resource "azurerm_backup_protected_vm" "vm" {
+  for_each = local.backup != null ? var.vms : {}
+
+  resource_group_name = local.backup.resource_group_name
+  recovery_vault_name = local.backup.vault_name
+  backup_policy_id    = local.backup.policy_id
+  source_vm_id        = azurerm_linux_virtual_machine.vm[each.key].id
+}

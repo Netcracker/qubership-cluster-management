@@ -74,3 +74,25 @@ variable "allowed_cidrs" {
   description = "Sources for ports: the VNet CIDR for private groups, operator CIDRs for the jump host"
   type        = list(string)
 }
+
+variable "backup_policies" {
+  description = "The `policies` output of `azure/backup`: resource group, vault name and policy ID per policy name"
+  type = map(object({
+    resource_group_name = string
+    vault_name          = string
+    policy_id           = string
+  }))
+  default  = {}
+  nullable = false
+}
+
+variable "backup_policy" {
+  description = "Name of the policy in `backup_policies` that backs up every VM of the group, or null for no backup"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.backup_policy == null || contains(keys(var.backup_policies), coalesce(var.backup_policy, "-"))
+    error_message = "backup_policy must name an entry of backup_policies."
+  }
+}

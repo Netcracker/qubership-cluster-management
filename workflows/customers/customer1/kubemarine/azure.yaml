@@ -8,6 +8,9 @@ workflows:
     steps:
     - name: network
       command: terraform apply network -auto-approve
+    # The vault and plans first: the VM groups join them (backup_plan tag on AWS, backup_policy var on Azure).
+    - name: backup
+      command: terraform apply backup -auto-approve
     - name: open-access
       command: workflow open-access -f customers/customer1/kubemarine/azure
     # Sequential on purpose: jump-host, nexus and vms share one OpenTofu module directory (and its selected workspace),
@@ -84,5 +87,7 @@ workflows:
       command: terraform destroy nexus -auto-approve
     - name: jump-host
       command: terraform destroy jump-host -auto-approve
+    - name: backup
+      command: terraform destroy backup -auto-approve
     - name: network
       command: terraform destroy network -auto-approve

@@ -1,0 +1,18 @@
+# AWS Backup of the stack's VMs (components/terraform/aws/backup): one vault and the plans below. A VM joins a plan
+# through its backup_plan var (the tag backup-plan); catalog/aws/nexus and catalog/kubemarine/aws-vms set `daily`.
+components:
+  terraform:
+    backup:
+      metadata:
+        component: aws/backup
+      vars:
+        plans:
+          daily:
+            rules:
+              daily:
+                # 03:00 UTC every day, kept 35 days.
+                schedule: cron(0 3 * * ? *)
+                delete_after_days: 35
+        vault_lock: null
+        force_destroy: false
+        kms_deletion_window_days: 30

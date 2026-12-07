@@ -10,6 +10,8 @@ components:
       vars:
         vpc_id: !terraform.state network vpc_id
         subnet_ids: !terraform.state network subnet_ids
+        # Taken by the daily plan of aws/backup (stacks/catalog/aws/backup.yaml); a group or a stack sets null to opt out.
+        backup_plan: daily
     jump-host:
       metadata:
         component: aws/vms
@@ -20,6 +22,8 @@ components:
         ports: [22]
         vms:
           jump: { instance_type: t3.small, subnet: public, volume_size: 20 }
+        # The jump host holds no state: no backup.
+        backup_plan: null
     nexus:
       metadata:
         component: aws/vms

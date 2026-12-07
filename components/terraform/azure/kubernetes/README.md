@@ -56,5 +56,6 @@ No modules.
 | <a name="output_cluster_endpoint"></a> [cluster\_endpoint](#output\_cluster\_endpoint) | Kubernetes API endpoint of the cluster |
 | <a name="output_cluster_id"></a> [cluster\_id](#output\_cluster\_id) | Azure resource ID of the AKS cluster |
 | <a name="output_cluster_name"></a> [cluster\_name](#output\_cluster\_name) | Name of the AKS cluster |
+| <a name="output_kubelet_identity_object_id"></a> [kubelet\_identity\_object\_id](#output\_kubelet\_identity\_object\_id) | Object ID of the kubelet identity of the cluster, for example the principal of an AcrPull role assignment; null when the provider does not report it |
 | <a name="output_resource_group_name"></a> [resource\_group\_name](#output\_resource\_group\_name) | Resource group of the AKS cluster |
 <!-- END_TF_DOCS -->

@@ -1,6 +1,7 @@
 import:
   - customers/customer1/azure/_defaults
   - catalog/azure/network
+  - catalog/azure/backup
   - catalog/kubemarine/azure-vms
   - catalog/kubemarine/install
   - catalog/kubemarine/offline

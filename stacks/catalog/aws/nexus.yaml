@@ -10,3 +10,5 @@ components:
         ami_id: ami-ubuntu2204
         instance_type: m5.large
         nexus_version: 3.97.1-02
+        # Taken by the daily plan of aws/backup (stacks/catalog/aws/backup.yaml); null turns the backup off.
+        backup_plan: daily
