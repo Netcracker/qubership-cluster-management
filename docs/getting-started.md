@@ -194,7 +194,8 @@ First deployment includes downloads and Nexus installation, so completion can ta
 task lab:check
 ```
 
-Expected: Ready node, ready application pods, deployed Helm releases. A completed MinIO bucket Job is normal.
+Expected: ready application pods, deployed Helm releases and the line
+`lab:check:entry: argocd.localhost answers through ingress/entry`. A completed MinIO bucket Job is normal.
 The Floci UI and application URLs: [AWS application endpoints](local-development.md#aws-application-endpoints).
 Application login/token requirements still apply.
 
