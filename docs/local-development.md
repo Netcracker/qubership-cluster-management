@@ -43,7 +43,7 @@ task lab:up                                   # Floci AWS + tools container; CLO
 task lab:deploy                               # DEPLOY workflow (deploy-staging) of CUSTOMER/CLOUD
 task lab:check                                # pods and Helm releases of STACK
 task lab:destroy                              # DESTROY workflow (destroy-staging; destroy-infra when the state has no cluster)
-task e2e CUSTOMER=customer2 KEEP=true         # all of the above, what CI runs per matrix entry; without KEEP=true the
+task e2e CUSTOMER=customer2                   # all of the above, what CI runs per matrix entry; without KEEP=true the
                                               # lab it leased is released at the end (a failed run keeps it for diagnostics)
 task lab:stop                                 # stop Floci; data and resources are kept
 task run -- atmos describe stacks             # any command in the tools container
@@ -87,7 +87,7 @@ Customer2 has a separate sequential deployment:
 task lab:deploy CUSTOMER=customer2
 ```
 
-It excludes Nexus/ALB and currently has no destroy workflow (`task e2e CUSTOMER=customer2 KEEP=true`).
+It excludes Nexus/ALB. `task lab:destroy CUSTOMER=customer2` removes it.
 
 ## AWS application endpoints
 
@@ -111,7 +111,7 @@ Every task that acts on the lab of the checkout (`lab:stop`, `lab:deploy`, `lab:
 `local/lab-env.sh check`, which refuses when `lab.env` names a slot that another checkout holds now; `lab:release`
 then only removes the stale file and leaves that checkout's lab alone.
 `lab:destroy` acts on the stack of `CUSTOMER` and `CLOUD` (customer1 and aws by default): pass them for any other lab.
-A stack without a `destroy-staging` workflow (customer2 has none) is refused with a message instead of falling back to
+A stack without a `destroy-staging` workflow is refused with a message instead of falling back to
 customer1. `lab:release` also removes the checkout's `.local-runtime/kubeconfig-*.yaml` and `known_hosts-*`, once no
 container of its lab runs, so a later lab does not meet the access files of the released one.
 
@@ -288,7 +288,7 @@ proxies come from the shell ([proxies](getting-started.md#4-network-access-proxi
 |---|---|
 | `image` | Builds the tools image and publishes it to GHCR (`<repository>-tools:<commit>`, `latest` on `main`); a fork or Dependabot pull request has no write token, so it builds `task image:release` instead and passes the image on as an artifact |
 | `validate` | `task doctor`, then `task test` with that image |
-| `deploy` | `task doctor`, then `task e2e` per matrix entry (customer1 AWS, customer2 AWS with `KEEP=true`, customer1 Azure); on failure `task lab:diagnostics` |
+| `deploy` | `task doctor`, then `task e2e` per matrix entry (customer1 AWS, customer2 AWS, customer1 Azure); on failure `task lab:diagnostics` |
 
 `Quality gate` ([lint.yml](../.github/workflows/lint.yml)) runs `task lint` and `task docs:diagrams:check` ([quality gate](quality-gate.md)).
 
