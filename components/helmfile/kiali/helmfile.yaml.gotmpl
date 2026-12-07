@@ -1,15 +1,33 @@
+# The chart-cache hook of the releases (inherit: warm-chart): ../warm-chart-hook.yaml.
+bases: [../warm-chart-hook.yaml]
+---
 repositories:
   - name: kiali
     url: {{ .Values | get "nexus_charts" "https://kiali.org/helm-charts" | quote }}
 helmDefaults:
   wait: true
-  timeout: 600
+  # Seconds helm waits for the release (stack var helm_timeout; the helmfile section of a stack sets it for all).
+  timeout: {{ .Values | get "helm_timeout" 600 }}
 releases:
   - name: kiali-operator
     namespace: kiali-operator
     createNamespace: true
     chart: kiali/kiali-operator
     version: {{ .Values.chart_version | quote }}
+    inherit: [{template: warm-chart}]
+    hooks:
+      # helmfile destroy: delete the Kiali CR while the operator still runs, so that it removes the CR's finalizer;
+      # helm uninstall would remove the operator and the CR together and leave the CR stuck. Without the Kiali CRD (a
+      # deploy that stopped before kiali) there is nothing to delete; an API error fails the destroy.
+      - events: [preuninstall]
+        showlogs: true
+        command: sh
+        args:
+          - -c
+          - >-
+            crd=$(kubectl get crd kialis.kiali.io --ignore-not-found -o name) &&
+            { [ -z "$crd" ] || kubectl delete kiali {{ .Values.values.cr.name }} -n {{ .Values.values.cr.namespace }}
+            --ignore-not-found=true --wait=true --timeout=180s; }
     disableValidationOnInstall: true
     values:
       - values.yaml.gotmpl

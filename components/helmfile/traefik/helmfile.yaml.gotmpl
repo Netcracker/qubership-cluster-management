@@ -1,10 +1,14 @@
+# The chart-cache hook of the releases (inherit: warm-chart): ../warm-chart-hook.yaml.
+bases: [../warm-chart-hook.yaml]
+---
 repositories:
   - name: traefik
     url: https://traefik.github.io/charts
 
 helmDefaults:
   wait: true
-  timeout: 600
+  # Seconds helm waits for the release (stack var helm_timeout; the helmfile section of a stack sets it for all).
+  timeout: {{ .Values | get "helm_timeout" 600 }}
 
 releases:
   - name: traefik
@@ -12,5 +16,6 @@ releases:
     createNamespace: true
     chart: traefik/traefik
     version: {{ .Values.chart_version | quote }}
+    inherit: [{template: warm-chart}]
     values:
       - values.yaml.gotmpl
