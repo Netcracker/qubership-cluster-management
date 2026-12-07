@@ -8,6 +8,9 @@
   ],
   "prConcurrentLimit": 4,
   "prHourlyLimit": 2,
+  "addLabels": [
+    "dependencies"
+  ],
   "automerge": false,
   "packageRules": [
     {
