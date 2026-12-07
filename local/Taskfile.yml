@@ -165,7 +165,7 @@ tasks:
     desc: 'Run the command after -- (with the secrets of STACK, if it has any) and collect its logs into .local-runtime/logs; LOGS_UPLOAD_URL uploads them'
     dir: '{{.REPO}}'
     interactive: true
-    requires: {vars: [STACK]}
+    requires: { vars: [STACK] }
     preconditions:
       - sh: echo '{{.STACK}}' | grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$'
         msg: 'Invalid stack name: {{.STACK}}'
@@ -185,7 +185,7 @@ tasks:
   logs:exec:
     dir: '{{.REPO}}'
     interactive: true
-    requires: {vars: [STACK]}
+    requires: { vars: [STACK] }
     silent: true
     preconditions:
       - sh: echo '{{.STACK}}' | grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$'
@@ -193,15 +193,15 @@ tasks:
       - sh: test -n {{.CLI_ARGS | shellQuote}}
         msg: 'Usage: task -d local logs:run STACK=<stack> -- <command>'
     vars:
-      STARTED: {sh: date -u +%Y%m%d-%H%M%S}
+      STARTED: { sh: date -u +%Y%m%d-%H%M%S }
       # The process ID of this task keeps two runs of the same second apart.
-      PID: {sh: echo $$}
+      PID: { sh: echo $$ }
       NAME: '{{.STACK}}-{{.STARTED}}-{{.PID}}'
       DIR: '{{.REPO}}/.local-runtime/logs/{{.NAME}}'
     cmds:
       - mkdir -p "{{.DIR}}/run"
       - printf '%s ' {{.CLI_ARGS | shellQuote}} >"{{.DIR}}/run/command.txt"
-      - defer: {task: logs:collect, vars: {STACK: '{{.STACK}}', NAME: '{{.NAME}}', STARTED: '{{.STARTED}}', CODE: '{{.EXIT_CODE}}'}}
+      - defer: { task: logs:collect, vars: { STACK: '{{.STACK}}', NAME: '{{.NAME}}', STARTED: '{{.STARTED}}', CODE: '{{.EXIT_CODE}}' } }
       # The console part stays in Bash: tee and the command must outlive a Ctrl-C (local/lab.sh console).
       - bash local/lab.sh console "{{.DIR}}/run/console.log" {{.CLI_ARGS}}
 
