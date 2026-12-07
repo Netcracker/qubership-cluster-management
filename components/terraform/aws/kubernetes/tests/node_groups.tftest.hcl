@@ -75,7 +75,7 @@ run "groups_take_defaults_and_overrides" {
     error_message = "the node role needs the worker, CNI and ECR read policies"
   }
   assert {
-    condition     = aws_eks_cluster.main.access_config[0].authentication_mode == "API"
+    condition     = aws_eks_cluster.main[0].access_config[0].authentication_mode == "API"
     error_message = "access entries only"
   }
   assert {

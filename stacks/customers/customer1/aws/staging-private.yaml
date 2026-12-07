@@ -1,0 +1,80 @@
+# Lab stack of the private-network options on Floci (task lab:deploy STAGE=staging-private): no Internet gateway,
+# private subnets, VPC endpoints for the AWS APIs and an internal load balancer, with the Helm releases it publishes.
+# The lab applies it to check the options (task lab:assert:private); a real private stack also needs outbound access
+# for the nodes through the owner's network or the offline bundle.
+import:
+  - customers/customer1/aws/_defaults
+  - catalog/aws/network
+  - catalog/aws/private-network
+  - catalog/aws/private-routing
+  - catalog/aws/kubernetes
+  - catalog/aws/load-balancer
+  - catalog/aws/private-load-balancer
+  - catalog/aws/nexus
+  # The load balancer reads the Argo CD, Kiali and MinIO services, and Headlamp has a node port rule: the same
+  # releases as staging.yaml, installed before it.
+  - catalog/helmfile/argocd
+  - catalog/helmfile/istio
+  - catalog/helmfile/kiali
+  - catalog/helmfile/minio
+  - catalog/helmfile/headlamp
+vars:
+  stage: staging-private
+  # Same suffix rule as staging.yaml: Floci names Docker containers and volumes after the environment. Short, because
+  # the load balancer and its target groups carry it in names of at most 32 characters (<environment>-headlamp-ip).
+  environment: 'customer1-prv{{ env "QCM_LAB_SUFFIX" }}'
+env:
+  KUBECONFIG: ../../../.local-runtime/kubeconfig-customer1-aws-staging-private.yaml
+helmfile:
+  vars:
+    # Floci lab: images come from the Internet on first pull, so give helm 20 minutes (as staging.yaml).
+    helm_timeout: 1200
+components:
+  helmfile:
+    istio:
+      vars:
+        values:
+          # Lab only: the chart requests 2 GiB for istiod, which would not fit the node's allocatable memory.
+          pilot:
+            resources:
+              requests:
+                memory: 256Mi
+    argocd:
+      vars:
+        values:
+          server:
+            replicas: 2
+            service:
+              type: NodePort
+  terraform:
+    nexus:
+      metadata:
+        terraform_workspace: customer1-aws-staging-private
+      vars:
+        # Lab only: the archive cache of the Docker host (task lab:nexus-cache); empty elsewhere.
+        nexus_archive_mirror: '{{ env "QCM_LAB_NEXUS_MIRROR" }}'
+    load-balancer:
+      metadata:
+        terraform_workspace: customer1-aws-staging-private
+      vars:
+        kubeconfig_path: ../../../../.local-runtime/kubeconfig-customer1-aws-staging-private.yaml
+        # The VPC range of this stack (see network below).
+        ingress_cidrs: ['10.{{ add 41 (mul 16 (env "QCM_LAB_SLOT" | default "0" | atoi)) }}.0.0/16']
+    kubernetes:
+      metadata:
+        terraform_workspace: customer1-aws-staging-private
+    network:
+      metadata:
+        terraform_workspace: customer1-aws-staging-private
+      vars:
+        # One /16 above the range of staging.yaml, so both stacks fit one Floci.
+        vpc_cidr: '10.{{ add 41 (mul 16 (env "QCM_LAB_SLOT" | default "0" | atoi)) }}.0.0/16'
+        subnets:
+          a:
+            cidr_block: '10.{{ add 41 (mul 16 (env "QCM_LAB_SLOT" | default "0" | atoi)) }}.1.0/24'
+            availability_zone: us-east-1a
+            public: false
+          b:
+            cidr_block: '10.{{ add 41 (mul 16 (env "QCM_LAB_SLOT" | default "0" | atoi)) }}.2.0/24'
+            availability_zone: us-east-1b
+            public: false

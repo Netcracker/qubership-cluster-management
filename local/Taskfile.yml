@@ -15,6 +15,8 @@ vars:
     sh: >-
       [ -z "${SOPS_AGE_KEY:-}${SOPS_AGE_KEY_CMD:-}${SOPS_AGE_KEY_FILE:-}" ] && [ -f "{{.REPO}}/local/age.key" ]
       && echo "SOPS_AGE_KEY_FILE={{.REPO}}/local/age.key" || true
+  # The managed resources of a `show -json` state, child modules included; a filter starts with it.
+  MANAGED: 'def managed: [.values.root_module | recurse(.child_modules[]?) | .resources[]? | select(.mode == "managed")]; managed |'
 
 tasks:
   default:
@@ -113,7 +115,7 @@ tasks:
   # --- Checks against an applied stack ------------------------------------------------------------------------
 
   upgrade-plan:
-    desc: 'Plan COMPONENT of an applied STACK with the current code; fails if the plan deletes, replaces or forgets anything'
+    desc: 'Plan COMPONENT of an applied STACK with the current code; fails if the plan deletes, replaces or forgets anything (STRICT=true: also on create, update, changed output)'
     dir: '{{.REPO}}'
     requires: { vars: [STACK, COMPONENT] }
     vars:
@@ -121,7 +123,10 @@ tasks:
       PLANDIR: '{{.REPO}}/.local-runtime/upgrade-plan'
       PLANFILE: '{{.PLANDIR}}/{{.STACK}}-{{.COMPONENT}}.tfplan'
       PLANJSON: '{{.PLANFILE}}.json'
+      STRICT: '{{.STRICT | default "false"}}'
     preconditions:
+      - sh: '{{if regexMatch "^(true|false)$" .STRICT}}true{{else}}false{{end}}'
+        msg: 'Invalid STRICT (true or false): {{.STRICT}}'
       # regexMatch checks the whole value; `echo | grep` would pass a value with one good line among several.
       - sh: '{{if regexMatch "^[a-z0-9]+(-[a-z0-9]+)*$" .STACK}}true{{else}}false{{end}}'
         msg: 'Invalid stack name: {{.STACK}}'
@@ -141,7 +146,100 @@ tasks:
       - >-
         atmos terraform show {{.COMPONENT | shellQuote}} -s {{.STACK | shellQuote}}
         --skip-init -json {{.PLANFILE | shellQuote}} > {{.PLANJSON | shellQuote}}
-      - jq -e -r -f taskfiles/upgrade-plan.jq {{.PLANJSON | shellQuote}}
+      - jq -e -r -f taskfiles/upgrade-plan.jq --argjson strict {{.STRICT}} {{.PLANJSON | shellQuote}}
+
+  # --- Assertions of the lab stacks (root Taskfile: lab:assert:private, lab:assert:existing) -------------------
+  # jq over `atmos terraform show -json` of the component: the state of the applied stack. Any miss exits 1 with one
+  # `lab:assert:` line.
+
+  assert:private:
+    desc: 'STACK = customer1-aws-staging-private: no Internet gateway or public route table, VPC endpoints present, load balancer internal'
+    dir: '{{.REPO}}'
+    requires: { vars: [STACK] }
+    cmds:
+      - task: assert:state
+        vars: { COMPONENT: network }
+      - task: assert:state
+        vars: { COMPONENT: load-balancer }
+      - task: assert:check
+        vars:
+          COMPONENT: network
+          WHAT: no Internet gateway and no public route table
+          FILTER: '{{.MANAGED}} map(select(.type == "aws_internet_gateway" or (.address | startswith("aws_route_table.public")) or (.address | startswith("aws_route_table_association.public")))) | length == 0'
+      - task: assert:check
+        vars:
+          COMPONENT: network
+          WHAT: VPC endpoints present
+          FILTER: '{{.MANAGED}} map(select(.type == "aws_vpc_endpoint")) | length > 0'
+      - task: assert:check
+        vars:
+          COMPONENT: load-balancer
+          WHAT: the load balancer is internal
+          FILTER: '{{.MANAGED}} map(select(.type == "aws_lb")) | length > 0 and all(.values.internal == true)'
+
+  assert:existing:
+    desc: 'STACK = customer1-aws-staging-existing: none of the seed''s resource types in network, kubernetes and nexus; outputs equal the seed values (QCM_SEED_*)'
+    dir: '{{.REPO}}'
+    requires: { vars: [STACK] }
+    vars:
+      # What the owner made; the stack must only read it.
+      FORBIDDEN: '"aws_vpc", "aws_subnet", "aws_eks_cluster", "aws_iam_role", "aws_kms_key", "aws_iam_openid_connect_provider", "aws_security_group"'
+    preconditions:
+      - sh: test -n "$QCM_SEED_VPC_ID"
+        msg: 'QCM_SEED_* is not set: run task lab:seed:existing first.'
+    cmds:
+      - for: [network, kubernetes, nexus]
+        task: assert:state
+        vars: { COMPONENT: '{{.ITEM}}' }
+      - for: [network, kubernetes, nexus]
+        task: assert:check
+        vars:
+          COMPONENT: '{{.ITEM}}'
+          WHAT: 'no resource of the types the owner made ({{.FORBIDDEN}})'
+          FILTER: '{{.MANAGED}} map(select(.type | IN({{.FORBIDDEN}})) | .address) | length == 0'
+      - task: assert:check
+        vars:
+          COMPONENT: network
+          WHAT: output vpc_id is the seed VPC
+          FILTER: '.values.outputs.vpc_id.value == "{{.QCM_SEED_VPC_ID}}"'
+      - task: assert:check
+        vars:
+          COMPONENT: network
+          WHAT: output subnet_ids are the seed subnets
+          FILTER: '.values.outputs.subnet_ids.value == {a: "{{.QCM_SEED_SUBNET_A_ID}}", b: "{{.QCM_SEED_SUBNET_B_ID}}"}'
+      - task: assert:check
+        vars:
+          COMPONENT: kubernetes
+          WHAT: output cluster_name is the seed cluster
+          FILTER: '.values.outputs.cluster_name.value == "{{.QCM_SEED_CLUSTER_NAME}}"'
+
+  assert:state:
+    internal: true
+    dir: '{{.REPO}}'
+    label: 'assert:state {{.COMPONENT}}'
+    vars:
+      FILE: .local-runtime/assert-{{.STACK}}-{{.COMPONENT}}.json
+    cmds:
+      # --skip-init keeps the init output out of the JSON; the state is one line starting with the format version.
+      - mkdir -p .local-runtime
+      - >-
+        atmos terraform show {{.COMPONENT | shellQuote}} -s {{.STACK | shellQuote}} --skip-init -json 2>/dev/null
+        | grep -m1 '^{"format_version"' >{{.FILE}}.tmp || true
+      - mv {{.FILE}}.tmp {{.FILE}}
+      - >-
+        test -s {{.FILE}} || { echo "lab:assert: {{.STACK}} {{.COMPONENT}}: no state to read (is the stack deployed?)" >&2; exit 1; }
+
+  assert:check:
+    internal: true
+    dir: '{{.REPO}}'
+    label: 'assert:check {{.COMPONENT}}: {{.WHAT}}'
+    vars:
+      FILE: .local-runtime/assert-{{.STACK}}-{{.COMPONENT}}.json
+    cmds:
+      - >-
+        jq -e {{.FILTER | shellQuote}} {{.FILE}} >/dev/null
+        || { echo "lab:assert: {{.STACK}} {{.COMPONENT}}: FAILED, expected {{.WHAT}}" >&2; exit 1; }
+      - 'echo "lab:assert: {{.STACK}} {{.COMPONENT}}: ok, {{.WHAT}}"'
 
   # --- VM installation (docs/vm-installation.md); the SSH steps run under secrets:exec ------------------------
 
