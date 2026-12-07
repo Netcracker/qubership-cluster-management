@@ -254,7 +254,7 @@ tasks:
       - '{{.X}} atmos validate stacks'
 
   test:modules:
-    desc: 'OpenTofu fmt, then init (no backend), validate and `tofu test` per module in components/terraform'
+    desc: 'OpenTofu fmt, then init (no backend), validate and `tofu test` per module in components/terraform, child modules included'
     deps: [tools:up]
     vars:
       MODULES:
