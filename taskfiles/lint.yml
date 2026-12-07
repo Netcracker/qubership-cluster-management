@@ -23,7 +23,7 @@ tasks:
       COPIES:
         sh: find components/terraform/aws components/terraform/azure components/terraform/gcp -mindepth 1 -maxdepth 1 -type d | sort
     cmds:
-      - for: {var: COPIES}
+      - for: { var: COPIES }
         cmd: >-
           cmp -s {{.COST_TAGS_SOURCE}} {{.ITEM}}/cost_tags.tf
           || { echo "{{.ITEM}}/cost_tags.tf differs from {{.COST_TAGS_SOURCE}} or is missing"; exit 1; }
