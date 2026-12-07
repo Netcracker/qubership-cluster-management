@@ -1,0 +1,36 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "enabledManagers": [
+    "github-actions",
+    "terraform",
+    "dockerfile",
+    "docker-compose"
+  ],
+  "prConcurrentLimit": 4,
+  "prHourlyLimit": 2,
+  "addLabels": [
+    "dependencies"
+  ],
+  "automerge": false,
+  "packageRules": [
+    {
+      "matchManagers": [
+        "terraform"
+      ],
+      "matchDepTypes": [
+        "required_version"
+      ],
+      "enabled": false
+    },
+    {
+      "matchManagers": [
+        "docker-compose"
+      ],
+      "matchDepNames": [
+        "floci/floci",
+        "floci/floci-ui"
+      ],
+      "groupName": "Floci AWS emulator"
+    }
+  ]
+}
