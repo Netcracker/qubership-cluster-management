@@ -97,13 +97,13 @@ if [[ ${#backups[@]} == 1 && -f ${backups[0]} ]] && cmp -s "${backups[0]}" "$wor
 else fail "fstab backups: ${backups[*]}"; fi
 sum=$(fstab_sum) uuid=$(blkid -p -o value -s UUID "$etcd")
 out=$(bash "$script" "${args[@]}") || fail "re-run failed: $out"
-[[ $(grep -c ': unchanged$' <<<"$out") == 2 && $(fstab_sum) == "$sum" ]] && pass 're-run changes nothing' ||
-    fail "re-run: $out"
+if [[ $(grep -c ': unchanged$' <<<"$out") == 2 && $(fstab_sum) == "$sum" ]]; then pass 're-run changes nothing'
+else fail "re-run: $out"; fi
 umount /var/lib/qcm-etcd
 out=$(bash "$script" "${args[@]}") || fail "remount failed: $out"
-[[ $(findmnt -rno SOURCE /var/lib/qcm-etcd) == "$etcd" && $(blkid -p -o value -s UUID "$etcd") == "$uuid" &&
-    $(fstab_sum) == "$sum" ]] && pass 'an unmounted formatted disk is mounted again, not reformatted' ||
-    fail "remount: $out"
+if [[ $(findmnt -rno SOURCE /var/lib/qcm-etcd) == "$etcd" && $(blkid -p -o value -s UUID "$etcd") == "$uuid" &&
+    $(fstab_sum) == "$sum" ]]; then pass 'an unmounted formatted disk is mounted again, not reformatted'
+else fail "remount: $out"; fi
 
 # An XFS disk of ours (label) that is not mounted and has no fstab line: mounted, not reformatted.
 lab=$(disk qcm-lab)
@@ -138,9 +138,9 @@ recuuid=$(blkid -p -o value -s UUID "$rec")
 echo "UUID=$recuuid /var/lib/qcm-rec xfs $OPTIONS 0 2" >>/etc/fstab
 sum=$(fstab_sum)
 out=$(bash "$script" /dev/disk/by-id/google-qcm-rec /var/lib/qcm-rec) || fail "fstab recovery: run failed: $out"
-[[ $(findmnt -rno SOURCE /var/lib/qcm-rec) == "$rec" && $(blkid -p -o value -s UUID "$rec") == "$recuuid" &&
-    $(fstab_sum) == "$sum" ]] && pass 'XFS without label but with its fstab line is mounted (fstab recovery)' ||
-    fail "fstab recovery: $out"
+if [[ $(findmnt -rno SOURCE /var/lib/qcm-rec) == "$rec" && $(blkid -p -o value -s UUID "$rec") == "$recuuid" &&
+    $(fstab_sum) == "$sum" ]]; then pass 'XFS without label but with its fstab line is mounted (fstab recovery)'
+else fail "fstab recovery: $out"; fi
 cp "$work/fstab" /etc/fstab
 
 # Our fstab line with other options would not order containerd and kubelet after the disk: refused.
@@ -149,8 +149,8 @@ own "$opt" "$work/qcm-opt.img" && mkfs.xfs -q "$opt"
 echo "UUID=$(blkid -p -o value -s UUID "$opt") /var/lib/qcm-opt xfs defaults 0 2" >>/etc/fstab
 refuses 'existing fstab line with other options' 'replace the options of that line' '' \
     /dev/disk/by-id/google-qcm-opt /var/lib/qcm-opt
-! mountpoint -q /var/lib/qcm-opt && pass 'disk with the wrong fstab options is not mounted' ||
-    fail 'disk with the wrong fstab options was mounted'
+if ! mountpoint -q /var/lib/qcm-opt; then pass 'disk with the wrong fstab options is not mounted'
+else fail 'disk with the wrong fstab options was mounted'; fi
 cp "$work/fstab" /etc/fstab
 
 # --- Refusals ----------------------------------------------------------------------------------------------------
@@ -162,7 +162,7 @@ refuses 'device missing' 'no such device' '' /dev/disk/by-id/google-qcm-missing 
 ext=$(disk qcm-ext)
 own "$ext" "$work/qcm-ext.img" && mkfs.ext4 -q -F "$ext"
 refuses 'foreign file system' 'holds a ext4 file system' '' /dev/disk/by-id/google-qcm-ext /var/lib/qcm-ext
-[[ $(fstype "$ext") == ext4 ]] && pass 'foreign file system kept' || fail 'foreign file system changed'
+if [[ $(fstype "$ext") == ext4 ]]; then pass 'foreign file system kept'; else fail 'foreign file system changed'; fi
 
 xfs=$(disk qcm-xfs)
 own "$xfs" "$work/qcm-xfs.img" && mkfs.xfs -q -L other "$xfs"
@@ -203,4 +203,4 @@ refuses 'same mount path twice' 'given twice' "$blank" \
 refuses 'nested mount paths' 'are nested' "$blank" \
     /dev/disk/by-id/google-qcm-blank /var/lib/qcm-blank /dev/disk/by-id/google-qcm-ext /var/lib/qcm-blank/sub
 
-((failed == 0)) && echo 'test:vm-disks: ok' || { echo 'test:vm-disks: FAILED'; exit 1; }
+if ((failed == 0)); then echo 'test:vm-disks: ok'; else echo 'test:vm-disks: FAILED'; exit 1; fi

@@ -8,7 +8,11 @@ Creates a group of EC2 VMs (cluster nodes, the jump host or a service VM) with a
 
 ## Data disks
 
-`data_disks` (a group default) and `vms.<vm>.data_disks` (a per-VM override; `{}` means no disks) create one encrypted EBS volume per entry and attach it to the VM. Each disk has an explicit `slot` (0 to 10) that fixes the device name `/dev/sdf` to `/dev/sdp`; keep it stable. Volumes are separate resources: adding or removing one never touches the VM. The type is gp3 unless set; `iops` is allowed for gp3, io1 and io2, `throughput` for gp3 only, `caching` is not supported. `kms_key_arn` encrypts the data volumes with your key (null uses the AWS managed key); the root disk is not affected. Data volumes carry no `backup-plan` tag: the backup of the tagged VM already includes its attached volumes.
+`data_disks` (a group default) and `vms.<vm>.data_disks` (a per-VM override; `{}` means no disks) create one encrypted EBS volume per entry and attach it to the VM. Each disk has an explicit `slot` (0 to 10) that fixes the device name `/dev/sdf` to `/dev/sdp`; keep it stable.
+Volumes are separate resources: adding or removing one never touches the VM.
+The type is gp3 unless set; `iops` is allowed for gp3, io1 and io2, `throughput` for gp3 only, `caching` is not supported.
+`kms_key_arn` encrypts the data volumes with your key (null uses the AWS managed key); the root disk is not affected.
+Data volumes carry no `backup-plan` tag: the backup of the tagged VM already includes its attached volumes.
 
 The output `disks` lists the disks of each VM by slot with the `device` path to use inside the guest. Nitro instances show EBS volumes as NVMe devices, so find a volume by `/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_vol...` (the volume ID without the dash), not by the `/dev/sd` name.
 

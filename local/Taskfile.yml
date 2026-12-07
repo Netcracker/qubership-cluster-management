@@ -115,7 +115,7 @@ tasks:
   upgrade-plan:
     desc: 'Plan COMPONENT of an applied STACK with the current code; fails if the plan deletes, replaces or forgets anything'
     dir: '{{.REPO}}'
-    requires: {vars: [STACK, COMPONENT]}
+    requires: { vars: [STACK, COMPONENT] }
     vars:
       # A private directory under the git-ignored runtime directory.
       PLANDIR: '{{.REPO}}/.local-runtime/upgrade-plan'
@@ -180,7 +180,7 @@ tasks:
   vms:disks:
     desc: 'Before kubemarine: format and mount the data disks of the nodes of STACK (etcd, containerd) through the jump host'
     dir: '{{.REPO}}'
-    requires: {vars: [STACK]}
+    requires: { vars: [STACK] }
     # VM_DISKS_REUSE=1 mounts a disk labelled qcm-data that holds data of an earlier install (docs/vm-installation.md).
     env:
       VM_DISKS_REUSE: '{{.VM_DISKS_REUSE | default ""}}'
