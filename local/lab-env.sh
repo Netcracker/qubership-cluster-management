@@ -219,7 +219,7 @@ mem_total() {
 # A lab of this checkout that already runs, and QCM_LAB_MEM_MIB=0, skip the check.
 cmd_admit() {
     local slot budget=${QCM_LAB_MEM_MIB:-0} wait=${QCM_LAB_ADMIT_WAIT:-1800} reserve=${QCM_LAB_MEM_RESERVE_MIB:-8192}
-    local default=${QCM_LAB_MEM_DEFAULT_MIB:-5120} cap mine earlier sum avail said= total
+    local default=${QCM_LAB_MEM_DEFAULT_MIB:-5120} cap mine earlier sum avail said='' total
     [[ $budget =~ ^[0-9]+$ && $wait =~ ^[0-9]+$ && $reserve =~ ^[0-9]+$ ]] ||
         die "QCM_LAB_MEM_MIB, QCM_LAB_ADMIT_WAIT and QCM_LAB_MEM_RESERVE_MIB must be numbers."
     ((budget > 0)) || return 0

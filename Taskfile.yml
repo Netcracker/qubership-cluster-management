@@ -688,7 +688,7 @@ tasks:
       ATMOS_COMPONENTS_TERRAFORM_APPLY_AUTO_APPROVE: 'true'
     cmds:
       - task: run:lock
-        vars: {RUN: lab:deploy}
+        vars: { RUN: lab:deploy }
       - task: lab:trust
       # logs:run keeps the console output and collects the cluster state into .local-runtime/logs, also on failure.
       - '{{.X}} task -d local logs:run STACK={{.STACK}} -- atmos workflow {{.DEPLOY}} -f {{.WORKFLOWS}}'
@@ -726,7 +726,7 @@ tasks:
           if test -s "$f"; then n=$((n + $(grep -c '"mode": "managed"' "$f" || true))); fi; done; echo $n
     cmds:
       - task: run:lock
-        vars: {RUN: lab:destroy}
+        vars: { RUN: lab:destroy }
       - task: lab:trust
       # The cluster is in the state but its kubeconfig is gone (.local-runtime deleted, another clone): write it again,
       # the Helm releases must be removed before the cluster, or the cloud load balancers they made block the network.
@@ -845,7 +845,7 @@ tasks:
     desc: 'After lab:destroy: remove the emulators of this checkout and give its lab environment back to the host'
     cmds:
       - task: run:lock
-        vars: {RUN: lab:release}
+        vars: { RUN: lab:release }
       # Checks the owner first, detaches the image cache, runs compose down for both clouds, removes what Floci made.
       - bash local/lab-env.sh release
       # The k3s data volumes of the nodes that release removed, in both clouds (Azure ones carry no slot in their name).
@@ -914,7 +914,7 @@ tasks:
         sh: if test -s {{.LAB_ENV}}; then echo true; else echo false; fi
     cmds:
       - task: run:lock
-        vars: {RUN: e2e}
+        vars: { RUN: e2e }
       - defer: '{{if .EXIT_CODE}}echo "e2e failed: the lab of this checkout keeps running. task lab:diagnostics shows why; then task lab:destroy and task lab:release free it." >&2{{end}}'
       - task: lab:up
       - task: lab:deploy
