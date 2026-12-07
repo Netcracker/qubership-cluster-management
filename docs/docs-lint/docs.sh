@@ -53,6 +53,7 @@ for m in $(find components/terraform -name versions.tf -not -path '*/.terraform/
   rm -rf "$work" && mkdir -p "$work"
   tar -C "$m" --exclude=.terraform -cf - . | tar -C "$work" -xf -
   cluster=
+  # shellcheck disable=SC2016 # the backticks are Markdown, not a command substitution
   grep -q '^variable "kubeconfig_path"' "$m/variables.tf" 2>/dev/null && cluster='`vars.kubeconfig_path`'
   deps terraform "$title" "$none" "$cluster" > "$work/.docs-deps.md"
   if [ "$mode" = check ]; then
@@ -96,6 +97,7 @@ for m in $(find components/helmfile -mindepth 1 -maxdepth 1 -type d | LC_ALL=C s
     echo
     echo '## Component dependencies'
     echo
+    # shellcheck disable=SC2016 # the backticks are Markdown, not a command substitution
     deps helmfile "$name" 'None declared in the stack catalog.' '`KUBECONFIG` of the stack'
   } > "$work/block.md"
   inject "$m/README.md" CATALOG_DOCS "$work/block.md" > "$work/README.md"
