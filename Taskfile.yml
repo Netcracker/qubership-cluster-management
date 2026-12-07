@@ -33,8 +33,8 @@ vars:
   # One tools container (and Compose project) per checkout: a second checkout or worktree gets its own.
   TOOLS:
     sh: printf 'qcm-tools-%s' "$(printf '%s' '{{.ROOT_DIR}}' | cksum | cut -d' ' -f1)"
-  USER_ID: {sh: id -u}
-  GROUP_ID: {sh: id -g}
+  USER_ID: { sh: id -u }
+  GROUP_ID: { sh: id -g }
   # The lab environment of this checkout (local/lab-env.sh); Compose reads it at each command, so a task that
   # leased it a step earlier sees it.
   LAB_ENV: .local-runtime/lab.env
@@ -253,9 +253,9 @@ tasks:
         sh: find components/terraform -name versions.tf -not -path '*/.terraform/*' -exec dirname {} \; | sort
     cmds:
       - '{{.X}} tofu fmt -check -recursive components/terraform'
-      - for: {var: MODULES}
+      - for: { var: MODULES }
         task: test:module
-        vars: {MODULE: '{{.ITEM}}'}
+        vars: { MODULE: '{{.ITEM}}' }
 
   test:module:
     internal: true
@@ -274,7 +274,7 @@ tasks:
       SCRIPTS:
         sh: git ls-files --cached --others --exclude-standard '*.sh' | sort
     cmds:
-      - for: {var: SCRIPTS}
+      - for: { var: SCRIPTS }
         cmd: '{{.X}} bash -n {{.ITEM}}'
 
   test:ops:
@@ -374,10 +374,10 @@ tasks:
     cmds:
       # zot syncs an image from upstream when its tag is first asked for, and parallel first requests for one repository
       # collide (minutes of waiting, failed syncs): one image at a time, the first lab warms and the others find it cached.
-      - for: {var: APP_IMAGES, split: "\n"}
+      - for: { var: APP_IMAGES, split: "\n" }
         cmd: '{{.WARM}} {{.ITEM}}'
         ignore_error: true
-      - for: {var: SYSTEM_IMAGES, split: " "}
+      - for: { var: SYSTEM_IMAGES, split: " " }
         cmd: '{{.WARM}} {{.ITEM}}'
         ignore_error: true
 

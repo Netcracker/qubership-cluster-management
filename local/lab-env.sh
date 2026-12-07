@@ -22,7 +22,7 @@ cd "$(dirname "$0")/.."
 
 ROOT=$PWD FILE=.local-runtime/lab.env LEGACY=aws-local_default
 MAX=${QCM_LAB_MAX_SLOT:-9}
-[[ $MAX =~ ^[0-9]+$ ]] && ((MAX <= 9)) || { echo "QCM_LAB_MAX_SLOT must be 0..9, not $MAX." >&2; exit 1; }
+if ! { [[ $MAX =~ ^[0-9]+$ ]] && ((MAX <= 9)); }; then echo "QCM_LAB_MAX_SLOT must be 0..9, not $MAX." >&2; exit 1; fi
 LAB_PROJECTS='^(atmos-local(-azure)?|qcm-lab-[0-9]+(-azure)?|qcm-registry-cache|qcm-artifact-cache)$'
 
 die() { echo "$*" >&2; exit 1; }
@@ -75,7 +75,7 @@ write_env() {
     [[ $base =~ ^([0-9]+\.[0-9]+\.[0-9]+)\.0/ ]] || die "Unexpected subnet '$base' of network $net."
     base=${BASH_REMATCH[1]}
     if ((slot == 0)); then
-        sfx= aws=4566 ui=4500 alb=80 api=4590 az=4577 azapi=4591 eks=6500 aks=6600 ssh=2200 app=30000
+        sfx='' aws=4566 ui=4500 alb=80 api=4590 az=4577 azapi=4591 eks=6500 aks=6600 ssh=2200 app=30000
     else
         b=$((20000 + 1000 * slot)) sfx=-s$slot
         aws=$((b + 566)) ui=$((b + 500)) alb=$((b + 80)) api=$((b + 590)) az=$((b + 577)) azapi=$((b + 591))

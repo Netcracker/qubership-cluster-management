@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC1083,SC2016,SC2154,SC2288 # Terraform templatefile: template interpolations and directives are rendered before the shell runs
 set -euo pipefail
 
 exec > >(tee -a /var/log/nexus-install.log) 2>&1

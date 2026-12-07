@@ -26,14 +26,14 @@ tasks:
   prepare:
     desc: 'After the Kubernetes apply of a Floci AWS STACK: repair the k3s node, AWS profile and kubeconfig'
     dir: '{{.REPO}}'
-    requires: {vars: [STACK]}
+    requires: { vars: [STACK] }
     cmds:
       - bash local/lab.sh prepare {{.STACK}}
 
   prepare-azure:
     desc: Write the kubeconfig of a Floci Azure STACK and wait for its nodes and DNS
     dir: '{{.REPO}}'
-    requires: {vars: [STACK]}
+    requires: { vars: [STACK] }
     cmds:
       - bash local/lab.sh prepare-azure {{.STACK}}
 
@@ -73,10 +73,10 @@ tasks:
   secrets:init:
     desc: 'Create secrets/STACK.yaml (SSH key pair, Nexus password) encrypted for the keys in .sops.yaml'
     dir: '{{.REPO}}'
-    requires: {vars: [STACK]}
+    requires: { vars: [STACK] }
     vars:
       FILE: secrets/{{.STACK}}.yaml
-      TMP: {sh: mktemp -d}
+      TMP: { sh: mktemp -d }
     preconditions:
       - sh: echo '{{.STACK}}' | grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$'
         msg: 'Invalid stack name: {{.STACK}}'
@@ -99,7 +99,7 @@ tasks:
     desc: 'Run the command after -- with the decrypted secrets of STACK as environment variables (nothing on disk)'
     dir: '{{.REPO}}'
     interactive: true
-    requires: {vars: [STACK]}
+    requires: { vars: [STACK] }
     preconditions:
       - sh: echo '{{.STACK}}' | grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$'
         msg: 'Invalid stack name: {{.STACK}}'
@@ -115,13 +115,13 @@ tasks:
   tunnel:
     desc: SOCKS proxy 127.0.0.1:<tunnel_port> through the jump host into the private network of STACK
     dir: '{{.REPO}}'
-    requires: {vars: [STACK]}
+    requires: { vars: [STACK] }
     cmds:
       - bash local/lab.sh tunnel {{.STACK}}
 
   tunnel:stop:
     desc: Stop the tunnel of STACK
-    requires: {vars: [STACK]}
+    requires: { vars: [STACK] }
     preconditions:
       - sh: echo '{{.STACK}}' | grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$'
         msg: 'Invalid stack name: {{.STACK}}'
@@ -133,21 +133,21 @@ tasks:
   nexus:install:
     desc: Copy Nexus from the bundle to its VM through the jump host and start it
     dir: '{{.REPO}}'
-    requires: {vars: [STACK]}
+    requires: { vars: [STACK] }
     cmds:
       - bash local/lab.sh nexus-install {{.STACK}}
 
   nexus:load:
     desc: Create the Nexus repositories and upload the bundle, through the tunnel
     dir: '{{.REPO}}'
-    requires: {vars: [STACK]}
+    requires: { vars: [STACK] }
     cmds:
       - bash local/lab.sh nexus-load {{.STACK}}
 
   prepare-vms:
     desc: 'After kubemarine: kubeconfig from the first control plane of STACK, its API reached through the tunnel'
     dir: '{{.REPO}}'
-    requires: {vars: [STACK]}
+    requires: { vars: [STACK] }
     cmds:
       - bash local/lab.sh prepare-vms {{.STACK}}
 
@@ -155,6 +155,6 @@ tasks:
     desc: 'A shell, or the command after --, on a private VM (HOST=<private address>) of STACK through the jump host'
     dir: '{{.REPO}}'
     interactive: true
-    requires: {vars: [STACK, HOST]}
+    requires: { vars: [STACK, HOST] }
     cmds:
       - bash local/lab.sh ssh {{.STACK}} {{.HOST}} {{.CLI_ARGS}}

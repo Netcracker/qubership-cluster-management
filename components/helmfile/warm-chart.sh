@@ -16,7 +16,7 @@ while :; do
     fi
     case $out in
         # A download failure: the connection failed or timed out, or the server answered 429 or 5xx.
-        *'Get "'*|*timeout*|*Timeout*|*'connection reset'*|*'connection refused'*|*'no such host'*|*EOF*|*429*|*': '5[0-9][0-9]' '*|*'status code 5'*) ;;
+        *'Get "'*|*timeout*|*Timeout*|*'connection reset'*|*'connection refused'*|*'no such host'*|*EOF*|*429*|*:\ 5[0-9][0-9]\ *|*'status code 5'*) ;;
         # Anything else: rendering failed after the download (the chart needs values), so the chart is cached; or the
         # error is not a download one and helm reports it in the next step.
         *) echo "warm-chart: $chart $version: $out"; exit 0 ;;

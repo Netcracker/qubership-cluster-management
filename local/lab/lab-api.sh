@@ -174,6 +174,7 @@ case ${q[op]:-} in
     node | port | aks | mirror) ("op_${q[op]}") >"$out" 2>&1 ;;
     *) echo "Unknown op: ${q[op]:-}" >"$out"; false ;;
 esac
-if (($? == 0)); then status='200 OK'; else status='500 Internal Server Error'; fi
+rc=$?
+if ((rc == 0)); then status='200 OK'; else status='500 Internal Server Error'; fi
 printf 'Status: %s\r\nContent-Type: text/plain\r\n\r\n' "$status"
 cat "$out"

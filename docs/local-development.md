@@ -73,7 +73,7 @@ A corporate TLS-inspecting proxy needs its root CA in WSL: copy it to `/usr/loca
 `networkingMode=mirrored` under `[wsl2]` in `.wslconfig`.
 
 **5. Browser on Windows.** WSL forwards its localhost ports to Windows, so Edge or Chrome on Windows opens the same
-URLs as in [AWS application endpoints](#aws-application-endpoints): http://localhost:4500, http://argocd.localhost
+URLs as in [AWS application endpoints](#aws-application-endpoints): `http://localhost:4500`, `http://argocd.localhost`
 (slot 0). Port 80 can already be in use on Windows (IIS, another proxy): `netstat -ano | findstr :80` in
 PowerShell shows the owner; stop it, or use a lab in another slot, whose ALB port `task lab:env` prints.
 
@@ -219,7 +219,7 @@ the Docker daemon configuration or firewall those ranges.
 | EC2 security-group ports (Nexus) | 30000–30999 | B+800–999 |
 
 Slot 0 keeps the slot-0 layout (no suffix, no namespace, the documented ports), so the first checkout on a host, CI, and a checkout whose existing lab uses
-`aws-local_default` keep their names and URLs. In slot N the ALB routes are http://argocd.localhost:B+80 and so on;
+`aws-local_default` keep their names and URLs. In slot N the ALB routes are `http://argocd.localhost:B+80` and so on;
 `task lab:env` prints the ports. The environment name drives the cluster, IAM user and AWS profile names, and in slot
 N Floci prefixes every container and volume it starts with the namespace `sN` (`FLOCI_DOCKER_RESOURCE_NAMESPACE`):
 `floci-aws-s3-eks-customer1-staging-s3-eks`, `floci-aws-s3-vpc-*`, and the names Floci otherwise uses once per host
@@ -485,8 +485,8 @@ It excludes Nexus/ALB and currently has no destroy workflow (`task e2e CUSTOMER=
 
 ## AWS application endpoints
 
-Slot 0 (other slots: their ports, `task lab:env`): Floci UI http://127.0.0.1:4500; configured ALB routes serve
-http://argocd.localhost, http://kiali.localhost, http://minio.localhost, and http://headlamp.localhost
+Slot 0 (other slots: their ports, `task lab:env`): Floci UI `http://127.0.0.1:4500`; configured ALB routes serve
+`http://argocd.localhost`, `http://kiali.localhost`, `http://minio.localhost`, and `http://headlamp.localhost`
 (slot N: `:QCM_LAB_ALB_PORT` after the host name).
 Nexus uses a dynamic host port discovered by OpenTofu; do not hardcode 30000.
 Its writable status endpoint returns 200 when ready. MinIO uses persistence.enabled=false;

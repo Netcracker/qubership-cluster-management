@@ -216,9 +216,9 @@ task lab:check
 ```
 
 Expected: Ready node, ready application pods, deployed Helm releases. A completed MinIO bucket Job is normal.
-Open http://localhost:4500 for Floci UI and http://argocd.localhost, http://kiali.localhost,
-http://minio.localhost, http://headlamp.localhost for applications (slot 0; another slot adds its ports, `task lab:env`:
-UI on QCM_LAB_UI_PORT, applications on http://argocd.localhost:QCM_LAB_ALB_PORT). Nexus uses the dynamically published host port
+Open `http://localhost:4500` for Floci UI and `http://argocd.localhost`, `http://kiali.localhost`,
+`http://minio.localhost`, `http://headlamp.localhost` for applications (slot 0; another slot adds its ports, `task lab:env`:
+UI on QCM_LAB_UI_PORT, applications on `http://argocd.localhost:QCM_LAB_ALB_PORT`). Nexus uses the dynamically published host port
 discovered inside OpenTofu; see the local development readiness section. Application login/token requirements still apply.
 
 customer2 has its own workflow: `task lab:deploy CUSTOMER=customer2`.
@@ -270,7 +270,7 @@ task run -- kubectl --kubeconfig .local-runtime/kubeconfig-customer1-azure-stagi
 task run -- kubectl --kubeconfig .local-runtime/kubeconfig-customer1-azure-staging.yaml -n istio-system port-forward svc/kiali 18081:20001
 ```
 
-The tools container uses the host network, so http://localhost:18080 and http://localhost:18081 open on the host.
+The tools container uses the host network, so `http://localhost:18080` and `http://localhost:18081` open on the host.
 Ctrl+C ends that port-forward, not the application.
 GCP is an inactive template; no unverified GCP launch sequence is provided here.
 

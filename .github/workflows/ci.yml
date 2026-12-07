@@ -3,8 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
-  pull_request:
-  workflow_dispatch:
+  pull_request: {}
+  workflow_dispatch: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -31,6 +31,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.LOCAL == 'true'
+        with:
+          persist-credentials: false
       # devbox.json: Task and the other developer tools, as in `devbox shell`.
       - uses: jetify-com/devbox-install-action@05e954310554b6122a26b4880d69937f61b1eb2e # v0.16.0
         if: env.LOCAL == 'true'
@@ -74,6 +76,8 @@ jobs:
       packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # devbox.json: Task and the other developer tools, as in `devbox shell`.
       - uses: jetify-com/devbox-install-action@05e954310554b6122a26b4880d69937f61b1eb2e # v0.16.0
         with:
@@ -90,11 +94,14 @@ jobs:
         env:
           LOCAL: ${{ needs.image.outputs.local }}
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
         run: |
           if [[ $LOCAL == true ]]; then docker load -i "$RUNNER_TEMP/tools-image.tar"
-          else echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin; fi
+          else echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin; fi
       - name: Validate stacks, OpenTofu modules and scripts
-        run: devbox run -- task test IMAGE=${{ needs.image.outputs.image }}
+        env:
+          IMAGE: ${{ needs.image.outputs.image }}
+        run: devbox run -- task test IMAGE="$IMAGE"
 
   deploy:
     needs: [image, validate]
@@ -117,6 +124,8 @@ jobs:
       IMAGE: ${{ needs.image.outputs.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # devbox.json: Task and the other developer tools, as in `devbox shell`.
       - uses: jetify-com/devbox-install-action@05e954310554b6122a26b4880d69937f61b1eb2e # v0.16.0
         with:
@@ -133,12 +142,23 @@ jobs:
         env:
           LOCAL: ${{ needs.image.outputs.local }}
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
         run: |
           if [[ $LOCAL == true ]]; then docker load -i "$RUNNER_TEMP/tools-image.tar"
-          else echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin; fi
+          else echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin; fi
       # Taskfile.yml: emulator and tools container up, deploy workflow, cluster check, destroy workflow.
       - name: Deploy and destroy on the emulator
-        run: devbox run -- task e2e IMAGE="$IMAGE" ${{ matrix.vars }}
+        env:
+          VARS: ${{ matrix.vars }}
+        run: |
+          # VARS is a list of Task variables (CLOUD=aws CUSTOMER=customer1): word splitting is intended.
+          # shellcheck disable=SC2086
+          devbox run -- task e2e IMAGE="$IMAGE" $VARS
       - name: Diagnostics
         if: failure()
-        run: devbox run -- task lab:diagnostics IMAGE="$IMAGE" ${{ matrix.vars }}
+        env:
+          VARS: ${{ matrix.vars }}
+        run: |
+          # VARS is a list of Task variables, as in the step above: word splitting is intended.
+          # shellcheck disable=SC2086
+          devbox run -- task lab:diagnostics IMAGE="$IMAGE" $VARS

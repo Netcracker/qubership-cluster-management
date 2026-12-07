@@ -223,6 +223,7 @@ ssh_setup() {
     SSH_OPTS=(-i "$KEY" -o IdentitiesOnly=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new
         -o "UserKnownHostsFile=$RUNTIME/known_hosts-$1")
 }
+# shellcheck disable=SC2029 # the command is expanded on the client side on purpose
 on_jump() { ssh "${SSH_OPTS[@]}" "$SSH_USER@$JUMP" "$@"; }
 through_jump() { # private address, command...
     ssh "${SSH_OPTS[@]}" -o "ProxyCommand=ssh ${SSH_OPTS[*]} -W %h:%p $SSH_USER@$JUMP" "$SSH_USER@$1" "${@:2}"
