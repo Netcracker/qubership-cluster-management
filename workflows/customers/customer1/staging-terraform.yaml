@@ -42,6 +42,10 @@ workflows:
     description: 'Internal branch: install apps and load balancer after Kubernetes access is ready'
     stack: customer1-aws-staging
     steps:
+    # The entry Gateway first: the routes of the applications need the Gateway API CRDs, and istiod finds them
+    # at start when the istio gateway is the entry (catalog/helmfile/entry-istio).
+    - name: envoy-gateway
+      command: helmfile apply envoy-gateway
     - name: istio
       command: helmfile apply istio
     - name: argocd
@@ -105,6 +109,8 @@ workflows:
         command: helmfile destroy argocd
       - name: istio
         command: helmfile destroy istio
+      - name: envoy-gateway
+        command: helmfile destroy envoy-gateway
   destroy-infra:
     description: Remove Nexus, ECR, the backup vault and the network of a stack without a cluster (task lab:destroy runs it when the state holds none)
     stack: customer1-aws-staging

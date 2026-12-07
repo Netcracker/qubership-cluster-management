@@ -1,0 +1,62 @@
+{{- if eq .Values.class "envoy" }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: envoy
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  parametersRef:
+    group: gateway.envoyproxy.io
+    kind: EnvoyProxy
+    name: entry
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: entry
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: {{ .Values.replicas }}
+        {{- with .Values.resources }}
+        container:
+          resources:
+            {{- toYaml . | nindent 12 }}
+        {{- end }}
+      envoyService:
+        name: entry
+        type: {{ .Values.service.type }}
+        {{- with .Values.service.annotations }}
+        annotations:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        {{- with .Values.service.nodePorts }}
+        patch:
+          type: StrategicMerge
+          value:
+            spec:
+              ports:
+                {{- range $port, $nodePort := . }}
+                {{- if or (ne (toString $port) "443") $.Values.tlsSecret }}
+                - port: {{ $port }}
+                  nodePort: {{ $nodePort }}
+                {{- end }}
+                {{- end }}
+        {{- end }}
+---
+# Load balancers check the entry on this path; Envoy answers it without a route.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: entry
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: entry
+  healthCheck:
+    path: {{ .Values.healthCheckPath }}
+{{- end }}

@@ -84,7 +84,7 @@ resource "aws_lb_listener" "http" {
     for_each = var.certificate_arn == null ? [1] : []
     content {
       type             = "forward"
-      target_group_arn = aws_lb_target_group.argocd.arn
+      target_group_arn = aws_lb_target_group.entry.arn
     }
   }
 
@@ -113,11 +113,6 @@ resource "aws_lb_listener" "https" {
 
   default_action {
     type             = "forward"
-    target_group_arn = aws_lb_target_group.argocd.arn
+    target_group_arn = aws_lb_target_group.entry.arn
   }
-}
-
-locals {
-  # The host rules (Argo CD, Kiali, Headlamp, MinIO) live on the listener that serves the traffic.
-  rules_listener_arn = var.certificate_arn != null ? aws_lb_listener.https[0].arn : aws_lb_listener.http.arn
 }

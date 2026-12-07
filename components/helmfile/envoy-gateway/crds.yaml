@@ -1,0 +1,33 @@
+# The Gateway API and Envoy Gateway CRDs, vendored from gateway-crds-helm into four local charts (charts/crds-*).
+# One Helm release with all of them exceeds the 1 MiB limit of the Secret in which Helm keeps a release, so they are
+# split by these lists; every object of the chart is in exactly one list. After a change here, or a new version (keep
+# it equal to chart_version of stacks/catalog/helmfile/envoy-gateway.yaml), run `task envoy-gateway:crds`.
+# `task test` fails when the charts differ from what the task writes, or a chart grows above 800 KiB.
+chart: oci://docker.io/envoyproxy/gateway-crds-helm
+version: 1.10.0
+digest: sha256:494cc4b63dcb1c828e64a3af2b10e5519f6c11035eba98f331854eb0c04b9d74
+charts:
+  crds-gateway-api:
+    - backendtlspolicies.gateway.networking.k8s.io
+    - gatewayclasses.gateway.networking.k8s.io
+    - gateways.gateway.networking.k8s.io
+    - grpcroutes.gateway.networking.k8s.io
+    - httproutes.gateway.networking.k8s.io
+    - listenersets.gateway.networking.k8s.io
+    - referencegrants.gateway.networking.k8s.io
+    - tcproutes.gateway.networking.k8s.io
+    - tlsroutes.gateway.networking.k8s.io
+    - udproutes.gateway.networking.k8s.io
+    # The ValidatingAdmissionPolicy and its binding that refuse experimental or older Gateway API CRDs.
+    - safe-upgrades.gateway.networking.k8s.io
+  crds-envoyproxy:
+    - envoyproxies.gateway.envoyproxy.io
+  crds-envoy-gateway-a:
+    - securitypolicies.gateway.envoyproxy.io
+    - backends.gateway.envoyproxy.io
+    - envoypatchpolicies.gateway.envoyproxy.io
+    - httproutefilters.gateway.envoyproxy.io
+  crds-envoy-gateway-b:
+    - envoyextensionpolicies.gateway.envoyproxy.io
+    - backendtrafficpolicies.gateway.envoyproxy.io
+    - clienttrafficpolicies.gateway.envoyproxy.io

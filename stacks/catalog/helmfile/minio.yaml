@@ -25,10 +25,6 @@
                 "memory": "256Mi"
               }
             },
-            "consoleService": {
-              "type": "NodePort",
-              "nodePort": 30082
-            },
             "users": []
           },
           "bucket_values": {

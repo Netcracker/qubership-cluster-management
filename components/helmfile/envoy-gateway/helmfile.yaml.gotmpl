@@ -1,0 +1,64 @@
+# The chart-cache hook of the releases (inherit: warm-chart): ../warm-chart-hook.yaml.
+bases: [../warm-chart-hook.yaml]
+---
+{{- /*
+The entry into the cluster: Gateway API CRDs, the Envoy Gateway controller and the Gateway `entry`.
+The CRDs are local charts (charts/crds-*, written by task envoy-gateway:crds).
+`class: istio` (stacks/catalog/helmfile/entry-istio.yaml) keeps the CRDs and the Gateway and leaves the controller
+to istiod. Without nexus_charts the charts come from their OCI registry pinned by version and digest; with it, from
+the Nexus chart repository that bundle/build.sh filled from the same pinned references.
+*/ -}}
+{{- $nexus := .Values | get "nexus_charts" "" }}
+{{- $envoy := eq (.Values | get "class" "envoy") "envoy" }}
+{{- $controller := ternary "envoyproxy/gateway-helm" (printf "oci://docker.io/envoyproxy/gateway-helm:%s@%s" .Values.chart_version .Values.chart_digest) (ne $nexus "") }}
+{{- $version := ternary .Values.chart_version "" (ne $nexus "") }}
+{{- /* The Gateway API CRDs in both modes; the Envoy Gateway CRDs only for its controller (uninstalled in istio mode). */ -}}
+{{- $crdCharts := (readFile "crds.yaml" | fromYaml).charts | keys | sortAlpha }}
+repositories:
+{{- if $nexus }}
+  - name: envoyproxy
+    url: {{ $nexus | quote }}
+{{- else }} []
+{{- end }}
+helmDefaults:
+  wait: true
+  # Seconds helm waits for the release (stack var helm_timeout; the helmfile section of a stack sets it for all).
+  timeout: {{ .Values | get "helm_timeout" 600 }}
+releases:
+  # The CRDs, vendored from gateway-crds-helm into local charts by task envoy-gateway:crds (crds.yaml): one release
+  # with all of them exceeds the 1 MiB limit of the Secret in which Helm keeps a release. They carry
+  # `helm.sh/resource-policy: keep`, so helmfile destroy leaves them and every object of their kinds (README).
+{{- range $crdCharts }}
+  - name: {{ . }}
+    namespace: envoy-gateway-system
+    createNamespace: true
+    chart: ./charts/{{ . }}
+    installed: {{ or (eq . "crds-gateway-api") $envoy }}
+{{- end }}
+  - name: envoy-gateway
+    namespace: envoy-gateway-system
+    installed: {{ $envoy }}
+    chart: {{ $controller | quote }}
+    {{- if $version }}
+    version: {{ $version | quote }}
+    {{- end }}
+    needs:
+      {{- range $crdCharts }}
+      - envoy-gateway-system/{{ . }}
+      {{- end }}
+    inherit: [{template: warm-chart}]
+    values: [values.yaml.gotmpl]
+  - name: entry
+    namespace: {{ .Values.entry.namespace | quote }}
+    createNamespace: true
+    chart: ./charts/entry
+    # helmfile diffs every release before the first apply, when the Envoy Gateway CRDs do not exist yet.
+    disableValidationOnInstall: true
+    needs:
+      {{- range $crdCharts }}
+      - envoy-gateway-system/{{ . }}
+      {{- end }}
+      {{- if $envoy }}
+      - envoy-gateway-system/envoy-gateway
+      {{- end }}
+    values: [values-entry.yaml.gotmpl]

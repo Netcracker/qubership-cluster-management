@@ -17,7 +17,7 @@ Defaults of `components.helmfile.kiali.vars` in `stacks/catalog/helmfile/kiali.y
 | `chart_version` | `2.33.0` |
 | `values` | map: `cr` |
 
-Optional, without a catalog default (set by the stack or by `helmfile.vars`): `helm_timeout`, `nexus_charts`.
+Optional, without a catalog default (set by the stack or by `helmfile.vars`): `helm_timeout`, `nexus_charts`, `route`.
 
 ## Component dependencies
 

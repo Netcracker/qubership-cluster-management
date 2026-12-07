@@ -252,7 +252,7 @@ tasks:
   # --- Tests (no infrastructure changes) ---------------------------------------------------------------------
 
   test:
-    desc: 'Static checks: Atmos stacks, OpenTofu format, init, validate and tests, shell syntax, operator Taskfile'
+    desc: 'Static checks: Atmos stacks, OpenTofu format, init, validate and tests, shell syntax, operator Taskfile, vendored CRDs (needs the provider and chart registries)'
     cmds:
       - task: test:stacks
       - task: test:modules
@@ -262,6 +262,7 @@ tasks:
       - task: test:docs
       - task: test:upgrade-plan-filter
       - task: test:admission
+      - task: test:crds
 
   test:admission:
     desc: The lease times that lab:up admission compares sort in creation order (two throwaway Docker networks)
@@ -535,8 +536,94 @@ tasks:
     desc: 'Render the Helmfile components of STACK (default {{.STACK}}) without applying them'
     deps: [tools:up]
     cmds:
-      - for: [istio, argocd, kiali, minio, headlamp]
+      - for: [envoy-gateway, istio, argocd, kiali, minio, headlamp]
         cmd: '{{.X}} atmos helmfile template {{.ITEM}} -s {{.STACK}} --skip-deps >/dev/null'
+
+  # --- Vendored CRDs of envoy-gateway --------------------------------------------------------------------------
+
+  envoy-gateway:crds:
+    desc: 'Write the CRD charts of envoy-gateway (charts/crds-*) from gateway-crds-helm as components/helmfile/envoy-gateway/crds.yaml pins and splits it; needs the chart registry. OUT writes them elsewhere'
+    deps: [tools:up]
+    vars:
+      CFG: components/helmfile/envoy-gateway/crds.yaml
+      OUT: '{{.OUT | default "components/helmfile/envoy-gateway/charts"}}'
+      # The keys of `charts` in CFG; test:crds checks that both lists are the same.
+      CRD_CHARTS: [crds-gateway-api, crds-envoyproxy, crds-envoy-gateway-a, crds-envoy-gateway-b]
+      ALL: .local-runtime/envoy-gateway-crds.yaml
+    cmds:
+      # The whole chart: both CRD sets, the Gateway API standard channel. sh -c: the chart reference is read from CFG.
+      - >-
+        {{.X}} sh -c 'helm template gateway-crds "$(yq .chart {{.CFG}}):$(yq .version {{.CFG}})@$(yq .digest {{.CFG}})"
+        --set crds.gatewayAPI.enabled=true,crds.gatewayAPI.channel=standard,crds.envoyGateway.enabled=true' > {{.ALL}}
+      # Every object of the chart in exactly one list of CFG: none dropped, none in two charts.
+      - >-
+        bad=$({{.X}} yq ea -o=csv '[select(.kind != null) | select(.metadata.name as $n | [load("{{.CFG}}").charts[][]
+        | select(. == $n)] | length != 1) | .kind + "/" + .metadata.name]' {{.ALL}}) || exit 1;
+        test -z "$bad" || { echo "envoy-gateway:crds: not in exactly one list of {{.CFG}}: $bad"; exit 1; }
+      # And every listed name has an object in the chart (a name left over from an older version).
+      - >-
+        bad=$({{.X}} yq ea -o=csv '[select(.kind != null) | .metadata.name] as $have | load("{{.CFG}}")
+        | [.charts[][] | select(. as $n | $have | any_c(. == $n) | not)] | unique' {{.ALL}}) || exit 1;
+        test -z "$bad" || { echo "envoy-gateway:crds: listed in {{.CFG}} but not in the chart: $bad"; exit 1; }
+      - for: { var: CRD_CHARTS }
+        task: envoy-gateway:crds:chart
+        vars: { CHART: '{{.ITEM}}', CFG: '{{.CFG}}', OUT: '{{.OUT}}', ALL: '{{.ALL}}' }
+
+  envoy-gateway:crds:chart:
+    internal: true
+    cmds:
+      - rm -rf {{.OUT}}/{{.CHART}} && mkdir -p {{.OUT}}/{{.CHART}}/templates
+      # Chart and app version are those of the upstream chart. `helm list` shows the version that last changed the
+      # CRDs of a chart: a release whose CRDs are the same in a new version is not upgraded.
+      - >-
+        {{.X}} yq -n '.apiVersion = "v2" | .name = "{{.CHART}}"
+        | .description = "CRDs vendored from gateway-crds-helm by task envoy-gateway:crds; do not edit"
+        | .type = "application" | .version = load("{{.CFG}}").version | .appVersion = load("{{.CFG}}").version'
+        > {{.OUT}}/{{.CHART}}/Chart.yaml
+      # Templated CRDs would be deleted on uninstall, and with them every object of their kinds: keep them.
+      - >-
+        {{.X}} yq 'select(.kind != null) | select(.metadata.name as $n | load("{{.CFG}}").charts["{{.CHART}}"] | any_c(. == $n))
+        | (select(.kind == "CustomResourceDefinition") | .metadata.annotations["helm.sh/resource-policy"]) = "keep"'
+        {{.ALL}} > {{.OUT}}/{{.CHART}}/templates/crds.yaml
+
+  test:crds:
+    desc: 'Check the CRD charts of envoy-gateway: versions, keep annotation, release size, and that task envoy-gateway:crds writes the same (downloads the pinned chart from its registry)'
+    deps: [tools:up]
+    vars:
+      CFG: components/helmfile/envoy-gateway/crds.yaml
+      CRD_CHARTS: [crds-gateway-api, crds-envoyproxy, crds-envoy-gateway-a, crds-envoy-gateway-b]
+      CHARTS_DIR: components/helmfile/envoy-gateway/charts
+      CATALOG: stacks/catalog/helmfile/envoy-gateway.yaml
+      # Helm keeps a release in a Secret of at most 1 MiB; 800 KiB leaves room for the next versions.
+      MAX_KIB: 800
+    cmds:
+      - >-
+        {{.X}} yq -e '(.charts | keys | join(",")) == "{{.CRD_CHARTS | join ","}}"' {{.CFG}} >/dev/null ||
+        { echo "test:crds: the charts of {{.CFG}} differ from CRD_CHARTS of envoy-gateway:crds in Taskfile.yml"; exit 1; }
+      - >-
+        {{.X}} yq -e '.version == load("{{.CATALOG}}").components.helmfile.envoy-gateway.vars.chart_version' {{.CFG}} >/dev/null ||
+        { echo "test:crds: version of {{.CFG}} differs from chart_version of {{.CATALOG}}"; exit 1; }
+      - for: { var: CRD_CHARTS }
+        cmd: >-
+          {{.X}} yq ea -e '[select(.kind == "CustomResourceDefinition" and .metadata.annotations["helm.sh/resource-policy"] != "keep")]
+          | length == 0' {{.CHARTS_DIR}}/{{.ITEM}}/templates/crds.yaml >/dev/null ||
+          { echo "test:crds: a CRD of {{.ITEM}} has no helm.sh/resource-policy: keep"; exit 1; }
+      # Helm stores the chart files (base64) and the manifest, gzipped and base64-encoded: an estimate of the Secret.
+      - for: { var: CRD_CHARTS }
+        cmd: >-
+          kib=$({ cat {{.CHARTS_DIR}}/{{.ITEM}}/Chart.yaml {{.CHARTS_DIR}}/{{.ITEM}}/templates/crds.yaml | base64 | tr -d '\n';
+          cat {{.CHARTS_DIR}}/{{.ITEM}}/templates/crds.yaml; } | gzip -9 | base64 | tr -d '\n' | wc -c | awk '{print int($1 / 1024)}');
+          echo "test:crds: {{.ITEM}} release about $kib KiB";
+          test "$kib" -le {{.MAX_KIB}} ||
+          { echo "test:crds: {{.ITEM}} is above {{.MAX_KIB}} KiB: move CRDs to another list of {{.CFG}} and run task envoy-gateway:crds; before the next apply on a running cluster, hand each moved CRD to its new release (components/helmfile/envoy-gateway/README.md, Moving a CRD)"; exit 1; }
+      # A template expression in a vendored CRD would be rendered by helm.
+      - '! grep -l "{{"{{"}}" {{.CHARTS_DIR}}/crds-*/templates/crds.yaml || { echo "test:crds: {{"{{"}} in a vendored CRD"; exit 1; }'
+      - defer: rm -rf .local-runtime/crds-check
+      - task: envoy-gateway:crds
+        vars: { OUT: .local-runtime/crds-check }
+      - >-
+        diff -r .local-runtime/crds-check {{.CHARTS_DIR}} -x entry -x route >/dev/null ||
+        { echo "test:crds: the CRD charts differ from the pinned chart and {{.CFG}}: run task envoy-gateway:crds"; exit 1; }
 
   # --- Local test environment (Floci emulators) --------------------------------------------------------------
 
@@ -694,14 +781,48 @@ tasks:
       - '{{.X}} task -d local logs:run STACK={{.STACK}} -- atmos workflow {{.DEPLOY}} -f {{.WORKFLOWS}}'
 
   lab:check:
-    desc: 'Show the pods and Helm releases of STACK (default {{.STACK}})'
+    desc: 'Show the pods and Helm releases of STACK (default {{.STACK}}); with an entry Gateway, request Argo CD through it'
     deps: [lab:required, tools:up]
     cmds:
       - '{{.X}} kubectl --kubeconfig {{.KUBECONFIG_FILE}} get pods -A'
       - '{{.X}} helm --kubeconfig {{.KUBECONFIG_FILE}} list -A'
+      - task: lab:check:entry
+
+  lab:check:entry:
+    desc: 'HTTP request to Argo CD through the entry Gateway of STACK: inside the cluster, and through the ALB on AWS'
+    deps: [lab:required, tools:up]
+    vars:
+      K: '{{.X}} kubectl --kubeconfig {{.KUBECONFIG_FILE}}'
+      HOST: argocd.localhost
+      HAS_ENTRY:
+        sh: '{{.X}} kubectl --kubeconfig {{.KUBECONFIG_FILE}} get gateway -n ingress entry -o name >/dev/null 2>&1 && echo true || echo false'
+      # The Service of the entry: entry (Envoy Gateway) or entry-istio (istio gateway).
+      SERVICE:
+        sh: >-
+          {{.X}} kubectl --kubeconfig {{.KUBECONFIG_FILE}} get service -n ingress entry entry-istio
+          --ignore-not-found -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true
+      HAS_ALB:
+        sh: '{{.X}} atmos describe component load-balancer -s {{.STACK}} >/dev/null 2>&1 && test "{{.CLOUD}}" = aws && echo true || echo false'
+    cmds:
+      - cmd: 'echo "lab:check:entry: {{.STACK}} has no entry Gateway"'
+        if: test "{{.HAS_ENTRY}}" = false
+      - cmd: '{{.K}} wait -n ingress gateway/entry --for=condition=Programmed --timeout=300s'
+        if: test "{{.HAS_ENTRY}}" = true
+      # busybox wget fails on any status other than 2xx; the image is in the bundle and in the lab image cache.
+      - cmd: >-
+          {{.K}} run entry-probe -n ingress --rm --attach --restart=Never --quiet
+          --image=docker.io/library/busybox:1.28 --command --
+          wget -q -O /dev/null -T 20 --header 'Host: {{.HOST}}' http://{{.SERVICE}}.ingress.svc/
+          && echo "lab:check:entry: {{.HOST}} answers through ingress/{{.SERVICE}}"
+        if: test "{{.HAS_ENTRY}}" = true
+      - cmd: >-
+          code=$(curl -sS -o /dev/null -w '%{http_code}' --retry 5 --retry-delay 10 --retry-all-errors
+          -H 'Host: {{.HOST}}' "http://127.0.0.1:$(sed -n 's/^QCM_LAB_ALB_PORT=//p' {{.LAB_ENV}})/")
+          && echo "lab:check:entry: {{.HOST}} through the ALB: HTTP $code" && test "$code" = 200
+        if: test "{{.HAS_ENTRY}}" = true -a "{{.HAS_ALB}}" = true
 
   lab:destroy:
-    desc: 'Run the DESTROY workflow (default {{.DESTROY}}) of CUSTOMER/CLOUD/STAGE'
+    desc: 'Run the DESTROY workflow (default {{.DESTROY}}) of CUSTOMER/CLOUD/STAGE; every lab stack has one, a stack without it is refused'
     deps: [lab:required]
     env:
       ATMOS_COMPONENTS_TERRAFORM_APPLY_AUTO_APPROVE: 'true'

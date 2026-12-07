@@ -1,0 +1,19 @@
+# The istio gateway as the entry instead of Envoy Gateway. Import it after catalog/helmfile/envoy-gateway and
+# catalog/helmfile/istio: the envoy-gateway component then installs only the Gateway API CRDs and the Gateway
+# `entry` with the GatewayClass istio, and istiod runs the gateway (Deployment and Service `entry-istio` in the
+# namespace `ingress`). The routes of the applications stay the same.
+#
+# Without Envoy Gateway the entry answers no health-check path of its own: a load balancer in front checks a route
+# (for example the Argo CD host). aws/load-balancer takes the Service in its var entry_service (name entry-istio).
+components:
+  helmfile:
+    envoy-gateway:
+      vars:
+        class: istio
+    traefik:
+      vars:
+        values:
+          providers:
+            kubernetesIngress:
+              publishedService:
+                pathOverride: ingress/entry-istio
