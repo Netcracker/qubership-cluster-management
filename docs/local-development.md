@@ -57,6 +57,13 @@ task lab:stop-all                             # stop every lab of the host (devb
 task lab:release                              # after lab:destroy: remove this lab, give its slot back
 ```
 
+A checkout runs one of `e2e`, `lab:deploy`, `lab:destroy` and `lab:release` at a time: a second one stops with the
+process number of the first. This matters when the client that started a run is gone (a closed SSH session) while the
+task still runs on the Docker host.
+The check sees the processes of its own machine only, told apart by host name (`uname -n`, which on macOS can change
+with the network): it does not know of a run started from another machine that shares the checkout. It watches the
+`task` process, not the commands that process started in containers: those can run on after it is gone.
+
 `STACK` defaults to `<CUSTOMER>-<CLOUD>-staging` and the workflow file to `customers/<CUSTOMER>/<CLOUD>`;
 customer1 AWS uses `customers/customer1/staging-terraform`.
 Overrides: `IMAGE=` (or `QCM_TOOLS_IMAGE` in the environment) picks another tools image;
@@ -159,8 +166,8 @@ is marked). `task lab:stop-all` (`devbox run lab-stop-all`) stops all of them, w
 the Compose services of every lab project and the image cache, then the containers Floci started (k3s nodes, EC2 instances, port forwards,
 registries: label `io.floci` or names `floci-*`). Data, volumes and networks stay; `task lab:up` in a checkout starts its lab again and
 the deploy's `prepare` restarts stopped nodes. To free a slot, run `task lab:destroy` and then `task lab:release` in
-its checkout: it removes the emulator containers, the containers, VPC networks and volumes Floci made for the slot (label `floci_namespace=sN`, or the name prefix `floci-aws-sN-` for the k3s data volumes)
-and the network lease. A checkout removed without that leaves its
+its checkout: it removes the emulator containers, the containers, VPC networks and volumes Floci made for the slot (label `floci_namespace=sN`),
+the k3s data volumes of its nodes in both clouds, the ECR registry data also in slot 0, and the network lease. A checkout removed without that leaves its
 slot taken; remove its containers and its network by hand (`docker network inspect qcm-lab-N`).
 
 ### Memory of parallel labs
@@ -319,7 +326,8 @@ task run -- atmos workflow deploy-platform -f customers/customer1/staging-terraf
 Newer Floci attaches the k3s node to a Docker network of its VPC and manages it; `prepare` then never stops the node.
 Floci also keeps a deleted cluster's k3s data in the volume `floci-aws-[sN-]eks-<cluster>`, and a new cluster with the same
 name reuses it: k3s then fails on the earlier node address (`failed to find interface with specified node ip` in
-`docker logs floci-aws-[sN-]eks-<cluster>`). `task lab:destroy` removes such volumes once no container uses them. A cluster
+`docker logs floci-aws-[sN-]eks-<cluster>`). Floci Azure keeps the node data of a deleted AKS cluster the same way, in
+`floci-az-aks-<id>`. `task lab:destroy` and `task lab:release` remove such volumes of both clouds once no container uses them. A cluster
 that already fails this way needs to be recreated: destroy what does not need its API, remove the volume, deploy again:
 
 ```bash

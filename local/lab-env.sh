@@ -2,6 +2,8 @@
 # Local lab environments on one Docker host (a VM, WSL 2, a CI runner), called by Taskfile.yml on the host.
 # Each checkout (a worktree, a parallel session) leases its own numbered slot, so labs started from several checkouts
 # at once never share a Compose project, a host port, a Docker network or a customer environment name.
+# Bash, not Task: lease, admission and release are steps over the Docker state of the host that branch on what the
+# previous one found (owners, slots, the queue), shared by several tasks.
 #
 # The lease is the slot's Docker network: a network name exists once per Docker host, so `docker network create`
 # is the atomic step, and its labels qcm.lab.slot and qcm.lab.owner (the checkout path) say whose it is. The checkout
@@ -16,7 +18,7 @@
 #   projects qcm-lab-N, qcm-lab-N-azure; network qcm-lab-N (10.99.N.0/24); environment names <name>-sN;
 #   host ports in 20000+1000*N .. +999.
 # admit (after acquire) waits until the host has memory for the lab: see cmd_admit.
-# Usage: local/lab-env.sh acquire | admit | check | show | list | stop-all | release
+# Usage: local/lab-env.sh acquire | admit | check | show | list | stop-all | release | selftest
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -150,6 +152,17 @@ mem_available() {
         awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo
 }
 
+# When the lease of network NET was taken, in UTC as sortable_time writes it. Docker's own .Created is in the local
+# time zone with an offset ("2026-12-03 15:12:11.4 +0530 IST"), which does not sort against UTC; an unexpected form
+# stops the admission instead of leaving a lease out of the count.
+lease_time() {
+    local t
+    t=$(docker network inspect -f '{{.Created.UTC.Format "2006-01-02T15:04:05.000000000"}}' "$1")
+    [[ $t =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{9}$ ]] ||
+        die "Unexpected creation time of network $1: '$t'."
+    echo "$t"
+}
+
 # A Docker timestamp in a form that sorts as text: Go trims trailing zeros of the fraction (…50.4028Z, …50.40281658Z).
 sortable_time() {
     local t=${1%Z} f=
@@ -174,26 +187,39 @@ leases_counted() {
     for net in $(docker network ls --format '{{.Name}}' | grep -E "^($LEGACY|qcm-lab-[0-9]+)$"); do
         slot=${net#qcm-lab-}; [[ $net == "$LEGACY" ]] && slot=0
         ((slot != $1)) || continue
-        IFS='|' read -r created budget < <(docker network inspect \
-            -f '{{.Created}}|{{index .Labels "qcm.lab.mem_mib"}}' "$net")
-        created=$(sortable_time "$created")
+        created=$(lease_time "$net")
+        budget=$(docker network inspect -f '{{index .Labels "qcm.lab.mem_mib"}}' "$net")
         running "$slot" || { [[ $created < $2 && $created > $4 ]] || continue; }
         [[ $budget =~ ^[1-9][0-9]*$ ]] || budget=$3
         echo "$slot $budget"
     done
 }
 
+# Memory of the Docker host in MiB and where it comes from: MemTotal, or the memory.max of the host's root cgroup when
+# that is lower (a VM whose limit is set by cgroup, such as an OrbStack machine limit; "max" means none). Read in a
+# container that sees the host's cgroup namespace (same image as docker_gid).
+mem_total() {
+    local total limit
+    total=$(($(docker info -f '{{.MemTotal}}') / 1048576))
+    limit=$(docker run --rm --cgroupns host "$QCM_ALPINE_IMAGE" cat /sys/fs/cgroup/memory.max 2>/dev/null || true)
+    if [[ $limit =~ ^[0-9]+$ ]] && ((limit / 1048576 < total)); then
+        echo "$((limit / 1048576)) cgroup memory.max"
+    else
+        echo "$total MemTotal"
+    fi
+}
+
 # Admission of a new lab on a shared Docker host: waits (up to QCM_LAB_ADMIT_WAIT seconds, default 1800) until the
 # budgets of the other labs (leases_counted) plus its own (QCM_LAB_MEM_MIB) fit the host memory less
 # QCM_LAB_MEM_RESERVE_MIB (default 8192 as LAB_MEM_RESERVE_MIB in Taskfile.yml: ~3.3 GB base plus a 5 GB floor;
-# QCM_LAB_MEM_CAPACITY_MIB sets the capacity directly), and the host has QCM_LAB_MEM_MIB available now (other
-# workloads of the host). Leases are served in the order they were taken, so
+# QCM_LAB_MEM_CAPACITY_MIB sets the capacity directly; host memory: mem_total), and the host has QCM_LAB_MEM_MIB
+# available now (other workloads of the host). Leases are served in the order they were taken, so
 # parallel lab:up calls queue instead of all starting and running out of memory together. Budgets are peaks: a lab
 # grows to its peak only during the deployment, which is why free memory at the start says little.
 # A lab of this checkout that already runs, and QCM_LAB_MEM_MIB=0, skip the check.
 cmd_admit() {
     local slot budget=${QCM_LAB_MEM_MIB:-0} wait=${QCM_LAB_ADMIT_WAIT:-1800} reserve=${QCM_LAB_MEM_RESERVE_MIB:-8192}
-    local default=${QCM_LAB_MEM_DEFAULT_MIB:-5120} cap mine earlier sum avail said=
+    local default=${QCM_LAB_MEM_DEFAULT_MIB:-5120} cap mine earlier sum avail said='' total
     [[ $budget =~ ^[0-9]+$ && $wait =~ ^[0-9]+$ && $reserve =~ ^[0-9]+$ ]] ||
         die "QCM_LAB_MEM_MIB, QCM_LAB_ADMIT_WAIT and QCM_LAB_MEM_RESERVE_MIB must be numbers."
     ((budget > 0)) || return 0
@@ -201,8 +227,14 @@ cmd_admit() {
     slot=$(saved_slot)
     [[ -n $slot ]] || die "This checkout has no lab environment yet ($FILE): run task lab:up first."
     running "$slot" && return 0
-    cap=${QCM_LAB_MEM_CAPACITY_MIB:-$(($(docker info -f '{{.MemTotal}}') / 1048576 - reserve))}
-    mine=$(sortable_time "$(docker network inspect -f '{{.Created}}' "$(network_of "$slot")")")
+    if [[ -n ${QCM_LAB_MEM_CAPACITY_MIB:-} ]]; then
+        cap=$QCM_LAB_MEM_CAPACITY_MIB
+    else
+        total=$(mem_total)
+        cap=$((${total%% *} - reserve))
+        echo "Lab memory: host ${total%% *} MiB (${total#* }) less the reserve ${reserve} MiB = capacity ${cap} MiB." >&2
+    fi
+    mine=$(lease_time "$(network_of "$slot")")
     SECONDS=0
     while :; do
         earlier=$(leases_counted "$slot" "$mine" "$default" "$(time_ago $((wait + 600)))")
@@ -270,7 +302,7 @@ cmd_check() {
 # detached from their networks), what Floci started and outlived Compose (the ECR registry...), the network lease and
 # lab.env. Only for a slot this checkout holds; a stale lab.env of a slot another checkout holds is just removed.
 cmd_release() {
-    local slot net n ids f; slot=$(saved_slot)
+    local slot net n ids f nodes=; slot=$(saved_slot)
     [[ -n $slot ]] || { echo 'This checkout holds no lab environment.'; return; }
     net=$(network_of "$slot")
     docker network inspect "$net" >/dev/null 2>&1 && ! owns "$slot" && {
@@ -285,20 +317,32 @@ cmd_release() {
     for n in "$net" "$(project_of "$slot")-azure_default"; do
         docker network inspect "$n" >/dev/null 2>&1 || continue
         ids=$(docker ps -aq --filter "network=$n" --filter label=io.floci)
+        [[ -n $ids ]] || continue
+        # The volumes of slot 0 that carry no namespace: the k3s data of its nodes (floci-aws-eks-<cluster>) and the
+        # ECR registry data (floci-aws-ecr-registry-data), by the exact names its own containers on this lab network
+        # mount. Azure node volumes go with lab:node-volumes once their nodes are removed here.
         # shellcheck disable=SC2086
-        [[ -z $ids ]] || docker rm -f $ids >/dev/null
+        nodes+=" $(docker inspect -f '{{range .Mounts}}{{.Name}} {{end}}' $ids | tr ' ' '\n' |
+            grep -E '^floci-aws-(eks-|ecr-registry-data$)' || true)"
+        # -v: a k3s node has anonymous volumes (VOLUME of its image) that nothing could attribute to a slot later.
+        # shellcheck disable=SC2086
+        docker rm -f -v $ids >/dev/null
     done
+    # A volume that is still in use (another container mounts it) stays.
+    for n in $nodes; do docker volume rm "$n" >/dev/null 2>&1 || true; done
     docker network rm "$(project_of "$slot")-azure_default" >/dev/null 2>&1 || true
     # The tools container of this checkout (task tools:up starts it again): it would outlive a removed checkout.
     ids=$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$ROOT" --filter label=com.docker.compose.service=tools)
     # shellcheck disable=SC2086
     [[ -z $ids ]] || docker rm -f $ids >/dev/null
     # What Floci made for this slot (namespace sN: containers, VPC networks floci-aws-sN-vpc-*, ECR registry data, EC2
-    # volume store...): a later owner of the slot starts empty. Slot 0 has no namespace, and its objects stay.
+    # volume store...): a later owner of the slot starts empty. Slot 0 has no namespace, so nothing tells its other
+    # objects (VPC networks, EC2 volume store) from ones of an older lab; they stay. Its k3s data and registry data
+    # volumes are removed above, by the names its containers mounted.
     if ((slot > 0)); then
         ids=$(docker ps -aq --filter "label=floci_namespace=s$slot")
         # shellcheck disable=SC2086
-        [[ -z $ids ]] || docker rm -f $ids >/dev/null
+        [[ -z $ids ]] || docker rm -f -v $ids >/dev/null
         ids=$(docker network ls -q --filter "label=floci_namespace=s$slot")
         # shellcheck disable=SC2086
         [[ -z $ids ]] || docker network rm $ids >/dev/null
@@ -315,6 +359,19 @@ cmd_release() {
     echo "Lab environment $slot released."
 }
 
+# Self-check of the lease times admit compares (task test): two networks created one after the other must sort in that
+# order and after the UTC time a minute ago, as two labs started together are.
+cmd_selftest() {
+    local a=qcm-admit-selftest-a b=qcm-admit-selftest-b ta tb since
+    trap 'docker network rm "$a" "$b" >/dev/null 2>&1 || true' RETURN
+    since=$(time_ago 60)
+    docker network create "$a" >/dev/null && docker network create "$b" >/dev/null
+    ta=$(lease_time "$a") tb=$(lease_time "$b")
+    [[ $since < $ta && $ta < $tb ]] ||
+        die "Lease times do not sort: a minute ago $since, first $ta, second $tb."
+    echo "Lease times sort: a minute ago $since < first $ta < second $tb."
+}
+
 case ${1:-} in
     acquire) cmd_acquire ;;
     admit) cmd_admit ;;
@@ -323,5 +380,6 @@ case ${1:-} in
     list) cmd_list ;;
     stop-all) cmd_stop_all ;;
     release) cmd_release ;;
+    selftest) cmd_selftest ;;
     *) sed -n '2,19s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac
