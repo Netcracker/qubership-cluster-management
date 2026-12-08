@@ -43,7 +43,7 @@ The next apply recreates the existing Nexus and Kubernetes VM instances (`aws/ne
 volume (`root_block_device.encrypted`) cannot be changed in place. Data on the root volume is lost, and the instance
 ID and public IP change. Back up first.
 
-Checked against the AWS provider pinned in the lock files (6.70 for `aws/nexus`, 6.71 for `aws/vms`): `encrypted` in
+Checked against the AWS provider pinned in the lock files (6.75.0): `encrypted` in
 `aws_instance.root_block_device` is ForceNew. On an account that already has these instances, `tofu plan` shows the
 recreation and three in-place changes of the same hardening:
 
