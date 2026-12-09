@@ -272,7 +272,8 @@ and ClusterIP; customer1 overrides the replicas to two. Chart versions use `.Val
 
 Istio contains base and istiod releases and a separate `base_values` block.
 MinIO contains minio and minio-bucket releases and a separate `bucket_values` block.
-Helmfile `needs` orders these releases. The workflow orders components: envoy-gateway → Istio → Argo CD → Kiali → MinIO → Headlamp.
+Helmfile `needs` orders these releases. The customer1 `deploy-platform` (AWS) and `deploy-staging` (Azure) workflows apply envoy-gateway first, then
+Istio → Kiali, Argo CD, and MinIO → Headlamp in parallel.
 The envoy-gateway catalog also sets the `route` var of the consoles and traefik: each then installs an `<app>-route`
 release (an HTTPRoute from the Gateway `ingress/entry`) after the application; see
 [Ingress entry](deployment.md#ingress-entry).
@@ -397,7 +398,9 @@ network → backup → ECR → plan/apply Kubernetes → task -d local prepare
                                 └─ applications → plan/apply ALB
 ```
 
-The internal workflows `deploy-nexus` and `deploy-platform` are called by `deploy-staging`.
+The internal workflows `deploy-nexus` and `deploy-platform` are called by `deploy-staging`. `deploy-platform` installs
+the entry Gateway, then Istio and Kiali (`deploy-mesh`), Argo CD, and MinIO and Headlamp (`deploy-storage`) in parallel,
+then the load balancer.
 The Nexus catalog enables `nexus_wait_for_ready`; the workflow inherits this setting through the stack.
 Within the Nexus OpenTofu module, the HTTP data source depends on the VM and its ingress rule.
 For local Floci, the external provider calls `local/lab.sh nexus-endpoint-json` with the VM ID
@@ -408,10 +411,10 @@ On initial creation, endpoint discovery and the HTTP read run after their depend
 with unchanged dependencies, OpenTofu can read data sources during planning. There is no Atmos readiness hook.
 
 Parallel branches run in separate processes through `type: atmos`.
-`wait_all` lets both branches finish and fails the workflow if either fails; resources are not rolled back.
+`wait_all` lets all branches finish and fails the workflow if any of them fails; resources are not rolled back.
 
-`destroy-staging` deletes Nexus and the platform concurrently, then ECR, the backup vault and the network (the
-vault goes after the Nexus VM, which joined its plan). Its internal `destroy-platform`
+`destroy-staging` deletes Nexus and the platform concurrently, then ECR and the backup vault in parallel, then the
+network (the vault goes after the Nexus VM, which joined its plan). Its internal `destroy-platform`
 branch removes ALB, then the Helm releases in the cluster (`destroy-services`), then Kubernetes: the load balancer
 component reads the cluster's Services, so it goes first. A `preuninstall` hook of the kiali release deletes the Kiali CR
 while its operator still runs; it does nothing when the Kiali CRD is absent (a deploy that stopped before kiali), so a

@@ -46,20 +46,46 @@ workflows:
     # at start when the istio gateway is the entry (catalog/helmfile/entry-istio).
     - name: envoy-gateway
       command: helmfile apply envoy-gateway
-    - name: istio
-      command: helmfile apply istio
-    - name: argocd
-      command: helmfile apply argocd
-    - name: kiali
-      command: helmfile apply kiali
-    - name: minio
-      command: helmfile apply minio
-    - name: headlamp
-      command: helmfile apply headlamp
+    # Three independent branches: Istio then Kiali, Argo CD, MinIO then Headlamp.
+    - name: releases
+      type: parallel
+      max_concurrency: 3
+      fail:
+        mode: wait_all
+      output:
+        mode: prefixed
+        show_summary: true
+      steps:
+        - name: mesh
+          type: atmos
+          command: workflow deploy-mesh -f customers/customer1/staging-terraform
+        - name: argocd
+          type: atmos
+          command: helmfile apply argocd
+        # Headlamp reads secrets in the namespace MinIO creates.
+        - name: storage
+          type: atmos
+          command: workflow deploy-storage -f customers/customer1/staging-terraform
     - name: plan-load-balancer
       command: terraform plan load-balancer -input=false
     - name: load-balancer
       command: terraform apply load-balancer --from-plan -input=false -auto-approve
+  deploy-mesh:
+    description: 'Internal branch: Istio, then Kiali, which installs into the mesh'
+    stack: customer1-aws-staging
+    steps:
+    - name: istio
+      command: helmfile apply istio
+    - name: kiali
+      command: helmfile apply kiali
+  deploy-storage:
+    description: 'Internal branch: MinIO, then Headlamp, which reads secrets in its namespace'
+    stack: customer1-aws-staging
+    steps:
+    - name: minio
+      command: helmfile apply minio
+    - name: headlamp
+      command: helmfile apply headlamp
   destroy-staging:
     description: Destroy Nexus and platform concurrently, then ECR, the backup vault and the network
     stack: customer1-aws-staging
@@ -79,10 +105,22 @@ workflows:
           - name: platform
             type: atmos
             command: workflow destroy-platform -f customers/customer1/staging-terraform
-      - name: ecr
-        command: terraform destroy ecr -auto-approve
-      - name: backup
-        command: terraform destroy backup -auto-approve
+      # The registry and the backup vault do not depend on each other; the network goes last.
+      - name: registry-backup
+        type: parallel
+        max_concurrency: 2
+        fail:
+          mode: wait_all
+        output:
+          mode: prefixed
+          show_summary: true
+        steps:
+          - name: ecr
+            type: atmos
+            command: terraform destroy ecr -auto-approve
+          - name: backup
+            type: atmos
+            command: terraform destroy backup -auto-approve
       - name: network
         command: terraform destroy network -auto-approve
   destroy-platform:

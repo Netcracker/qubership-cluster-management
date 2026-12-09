@@ -14,18 +14,44 @@ workflows:
       # at start when the istio gateway is the entry (catalog/helmfile/entry-istio).
       - name: envoy-gateway
         command: helmfile apply envoy-gateway
+      # Three independent branches: Istio then Kiali, Argo CD, MinIO then Headlamp.
+      - name: releases
+        type: parallel
+        max_concurrency: 3
+        fail:
+          mode: wait_all
+        output:
+          mode: prefixed
+          show_summary: true
+        steps:
+          - name: mesh
+            type: atmos
+            command: workflow deploy-mesh -f customers/customer1/azure
+          - name: argocd
+            type: atmos
+            command: helmfile apply argocd
+          # Headlamp reads secrets in the namespace MinIO creates.
+          - name: storage
+            type: atmos
+            command: workflow deploy-storage -f customers/customer1/azure
+      - name: load-balancer
+        command: terraform apply load-balancer -input=false -auto-approve
+  deploy-mesh:
+    description: 'Internal branch: Istio, then Kiali, which installs into the mesh'
+    stack: customer1-azure-staging
+    steps:
       - name: istio
         command: helmfile apply istio
-      - name: argocd
-        command: helmfile apply argocd
       - name: kiali
         command: helmfile apply kiali
+  deploy-storage:
+    description: 'Internal branch: MinIO, then Headlamp, which reads secrets in its namespace'
+    stack: customer1-azure-staging
+    steps:
       - name: minio
         command: helmfile apply minio
       - name: headlamp
         command: helmfile apply headlamp
-      - name: load-balancer
-        command: terraform apply load-balancer -input=false -auto-approve
   destroy-staging:
     description: Destroy customer1 Azure staging resources before stopping Floci Azure
     stack: customer1-azure-staging
