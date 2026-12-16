@@ -257,7 +257,56 @@ export TF_VAR_run_tags='{"qcm-run-id":"dev-1234","qcm-owner":"jdoe","qcm-flow":"
 - Helmfile has no such check. `envoy-gateway` writes the values of the current shell to the load balancer, so apply it
   with the same variable as the rest. In a workflow that runs the OpenTofu components first, they stop other values.
 
-Nothing in this repository removes an expired environment yet; the tags only make it visible.
+### Report of expired environments (AWS)
+
+`task cloud:sweep:plan` lists the environments of an AWS account whose run tags have expired. It only reads; nothing in
+this repository deletes an expired environment yet, and Azure and GCP have no report.
+
+```bash
+task cloud:sweep:plan REGIONS='eu-west-1 eu-central-1' SCOPE=dedicated ALLOWED_ACCOUNTS=111122223333
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `REGIONS` | `AWS_REGION`, else `AWS_DEFAULT_REGION` | Every region in which temporary environments run, separated by spaces. A region that is not listed is not checked |
+| `SCOPE` | `shared` | `dedicated`: the account holds temporary environments only. Then a resource of this project without run tags is reported too |
+| `ALLOWED_ACCOUNTS` | none | Account ids in which an environment may be marked for deletion |
+| `MAX_RUNS` | `3` | With more expired runs than this, doubtful ones included, none is marked for deletion |
+
+The credentials come from the AWS variables of the shell (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+`AWS_SESSION_TOKEN`). `AWS_PROFILE` is not used: when it is set without the keys, the task stops.
+
+The credentials need read access: `tag:GetResources`, `ec2:Describe*`, `elasticloadbalancing:Describe*`,
+`eks:List*` and `eks:Describe*`, `kms:ListKeys` and `kms:DescribeKey`, `iam:GetAccountAuthorizationDetails`,
+`iam:ListOpenIDConnectProviders` and `iam:GetOpenIDConnectProvider`.
+
+The task prints one line per run, with its stacks and its number of resources, and writes the whole plan to
+`.local-runtime/sweep/plan.json`. A run gets one of three decisions:
+
+- `live`: it has not expired, or it expired less than an hour ago.
+- `delete`: it has expired and nothing speaks against its removal. The plan lists what would go, in order, and what
+  would stay.
+- `report`: it has expired, but a person has to look. The output says why:
+  - the account is shared or not in `ALLOWED_ACCOUNTS`, or more than `MAX_RUNS` runs have expired;
+  - a resource of the same stack (`tenant`, `stage`, `environment`) has no valid run tags or belongs to another run;
+  - the resources of the run belong to several stacks, have no stack tags, or differ in expiry, owner or flow;
+  - the expiry does not fit the first resource of the run: it is earlier, or later than such a run may live (6 hours
+    for `nightly`, 25 hours for `dev`), or no resource has a creation time;
+  - the run holds only resources that the task never marks for deletion.
+
+The task fails when an environment has expired, when a resource has incomplete run tags or, with `SCOPE=dedicated`, when
+a resource of this project has no run tags, so a scheduled job shows it. It also fails when one of its calls fails: a part that could not be read never counts as clean. With `task -x` the exit code
+tells the two apart: 2 means that a person has to look. Without `-x` Task has one code for every failure.
+
+To keep an expired environment for a while, change `qcm-expires-at` on one of its resources before the task starts. The
+resources of the run then differ in expiry, so the run is only reported. The next deployment of the component that owns
+the resource sets the old value again.
+
+Resources that hold data of others (ECR and CodeArtifact repositories, backup vaults) are only reported, and so are
+types that the modules do not create. [taskfiles/sweep-aws.json](../taskfiles/sweep-aws.json) lists every type. A
+resource without any tag is invisible to the task, and so is one outside EC2 and IAM that the tagging API of AWS does
+not list. A deleted resource outside EC2 and IAM, such as a node group or an add-on, may stay in that list for some
+time; a later run of the same stack is then only reported.
 
 ## Existing infrastructure (AWS)
 

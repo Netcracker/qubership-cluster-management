@@ -25,6 +25,10 @@ includes:
   lint:
     taskfile: taskfiles/lint.yml
     dir: .
+  # `task cloud:sweep:plan`: the report of expired temporary environments.
+  cloud:
+    taskfile: taskfiles/sweep.yml
+    dir: .
 
 vars:
   # The dev image is named after its build input, so a checkout with another Dockerfile builds another tag instead of
@@ -265,6 +269,7 @@ tasks:
       - task: test:admission
       - task: test:crds
       - task: test:entry-tags
+      - task: test:sweep
 
   test:admission:
     desc: The lease times that lab:up admission compares sort in creation order (two throwaway Docker networks)
@@ -541,6 +546,25 @@ tasks:
     cmds:
       - for: [envoy-gateway, istio, argocd, kiali, minio, headlamp]
         cmd: '{{.X}} atmos helmfile template {{.ITEM}} -s {{.STACK}} --skip-deps >/dev/null'
+
+  test:sweep:
+    desc: 'Every AWS resource type of the modules is in taskfiles/sweep-aws.json, and the rules of taskfiles/sweep.jq never select a live, permanent or doubtful environment'
+    deps: [tools:up]
+    silent: true
+    vars:
+      TYPES:
+        sh: >-
+          find components/terraform/aws -name .terraform -prune -o -name '*.tf' -exec grep -hoE '^resource "aws_[a-z0-9_]+"' {} +
+          | cut -d'"' -f2 | sort -u | tr '\n' ' '
+    cmds:
+      - >-
+        test -n '{{.TYPES}}' || { echo 'test:sweep: no resource types found in components/terraform/aws'; exit 1; }
+      - >-
+        {{.X}} jq -r -L taskfiles 'include "sweep"; [table_problems($ARGS.positional)] | if . == [] then empty
+        else "taskfiles/sweep-aws.json:\n\(join("\n"))\n" | halt_error(1) end' taskfiles/sweep-aws.json --args {{.TYPES}}
+      - >-
+        {{.X}} jq -n -r -L taskfiles --slurpfile table taskfiles/sweep-aws.json
+        -f taskfiles/testdata/sweep/cases.jq
 
   test:entry-tags:
     desc: 'On AWS the LoadBalancer Service of the entry carries the cost-allocation and run tags for its load balancer; a NodePort Service does not, and incomplete run tags fail'

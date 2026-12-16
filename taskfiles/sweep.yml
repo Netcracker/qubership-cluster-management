@@ -1,0 +1,88 @@
+# Tasks for temporary environments in a cloud account, included by Taskfile.yml as `cloud`.
+# The rules are in taskfiles/sweep.jq (cases: `task test:sweep`), the resource types in taskfiles/sweep-aws.json.
+version: '3'
+
+vars:
+  SWEEP_DIR: .local-runtime/sweep
+  # The credentials come from the environment of the caller; the stacks and labs do not get them (TOOLS_ENV).
+  AWS: >-
+    docker exec{{range splitList " " "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_ENDPOINT_URL HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy"}} -e {{.}}{{end}} {{.TOOLS}} aws --output json
+
+tasks:
+  sweep:plan:
+    desc: 'Report expired temporary environments of an AWS account (run tags); reads only. REGIONS, SCOPE=shared|dedicated, ALLOWED_ACCOUNTS, MAX_RUNS'
+    silent: true
+    deps: [':tools:up']
+    set: [errexit, nounset, pipefail]
+    vars:
+      REGIONS: '{{.REGIONS | default .AWS_REGION | default .AWS_DEFAULT_REGION | trim}}'
+      SCOPE: '{{.SCOPE | default "shared"}}'
+      ALLOWED_ACCOUNTS: '{{.ALLOWED_ACCOUNTS}}'
+      MAX_RUNS: '{{.MAX_RUNS | default "3"}}'
+      # STS and IAM are global, but the CLI wants a region.
+      AWS: '{{.AWS}} --region {{.REGIONS | splitList " " | first}}'
+    preconditions:
+      - sh: test -n '{{.REGIONS}}'
+        msg: Set REGIONS (or AWS_REGION) to every region in which temporary environments run
+      # The profiles of the caller are not in the tools container; the AWS CLI would take the ones it finds there.
+      - sh: '[ -z "${AWS_PROFILE:-}" ] || [ -n "${AWS_ACCESS_KEY_ID:-}" ]'
+        msg: AWS_PROFILE is not used here, set AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN
+    cmds:
+      # No plan of an earlier run stays when this one fails. Every call must succeed: a missing part would look clean.
+      - rm -rf {{.SWEEP_DIR}} && mkdir -p {{.SWEEP_DIR}}
+      - '{{.AWS}} sts get-caller-identity --query Account > {{.SWEEP_DIR}}/account.json'
+      - >-
+        {{.AWS}} iam get-account-authorization-details --filter User Role
+        --query '[UserDetailList, RoleDetailList][].{arn: Arn, created: CreateDate, tags: Tags}' > {{.SWEEP_DIR}}/iam-users-roles.json
+      - |
+        providers=$({{.AWS}} iam list-open-id-connect-providers --query 'OpenIDConnectProviderList[].Arn' --output text)
+        for arn in $providers; do
+          {{.AWS}} iam get-open-id-connect-provider --open-id-connect-provider-arn "$arn" \
+            --query "[{arn: '$arn', created: CreateDate, tags: Tags}]" > {{.SWEEP_DIR}}/iam-oidc-"${arn//[:\/]/_}".json
+        done
+      - for: { var: REGIONS }
+        task: sweep:scan
+        vars: { REGION: '{{.ITEM}}' }
+      - >-
+        {{.X}} bash -c 'jq -n -L taskfiles --slurpfile table taskfiles/sweep-aws.json --slurpfile account {{.SWEEP_DIR}}/account.json
+        --slurpfile iam <(cat {{.SWEEP_DIR}}/iam-*.json) --slurpfile tagged <(cat {{.SWEEP_DIR}}/tagged-*.json)
+        --slurpfile ec2 <(cat {{.SWEEP_DIR}}/ec2-*.json) --slurpfile facts <(cat {{.SWEEP_DIR}}/facts-*.json) --arg regions "$1" --arg scope "$2" --arg accounts "$3" --arg max_runs "$4"
+        "include \"sweep\"; options(\$scope; \$accounts; \$max_runs; \$account[0]; now) as \$o
+        | aws_items(\$table[0]; \$account[0]; \$tagged | add; \$ec2 | add; \$iam | add; \$facts | add)
+        | sweep_plan(\$table[0]; \$o) + {regions: [\$regions | splits(\" +\")]}"'
+        -- '{{.REGIONS}}' '{{.SCOPE}}' '{{.ALLOWED_ACCOUNTS}}' '{{.MAX_RUNS}}' > {{.SWEEP_DIR}}/plan.json.tmp
+      - mv {{.SWEEP_DIR}}/plan.json.tmp {{.SWEEP_DIR}}/plan.json
+      - '{{.X}} jq -r -L taskfiles ''include "sweep"; plan_summary'' {{.SWEEP_DIR}}/plan.json'
+      - >-
+        {{.X}} jq -e -L taskfiles 'include "sweep"; plan_needs_a_person | not' {{.SWEEP_DIR}}/plan.json >/dev/null
+        || { echo "cloud:sweep:plan: something above needs a person; nothing was deleted. Plan: {{.SWEEP_DIR}}/plan.json"; exit 2; }
+
+  sweep:scan:
+    internal: true
+    silent: true
+    set: [errexit, nounset, pipefail]
+    vars:
+      OUT: '{{.SWEEP_DIR}}/facts-{{.REGION}}'
+      AWS: '{{.AWS}} --region {{.REGION}}'
+    cmds:
+      - '{{.AWS}} resourcegroupstaggingapi get-resources --query ResourceTagMappingList > {{.SWEEP_DIR}}/tagged-{{.REGION}}.json'
+      # EC2 knows its own tags best: the tagging API lists deleted resources for some time.
+      - '{{.AWS}} ec2 describe-tags --query ''[{region: `"{{.REGION}}"`, tags: Tags}]'' > {{.SWEEP_DIR}}/ec2-{{.REGION}}.json'
+      - '{{.AWS}} ec2 describe-instances --query ''Reservations[].Instances[].{key: InstanceId, state: State.Name}'' > {{.OUT}}-instances.json'
+      - '{{.AWS}} ec2 describe-volumes --query ''Volumes[].{key: VolumeId, created: CreateTime}'' > {{.OUT}}-volumes.json'
+      - '{{.AWS}} elbv2 describe-load-balancers --query ''LoadBalancers[].{key: LoadBalancerArn, created: CreatedTime}'' > {{.OUT}}-balancers.json'
+      - '{{.AWS}} elbv2 describe-target-groups --query ''TargetGroups[].{key: TargetGroupArn}'' > {{.OUT}}-target-groups.json'
+      - |
+        clusters=$({{.AWS}} eks list-clusters --query 'clusters[]' --output text)
+        for name in $clusters; do
+          {{.AWS}} eks describe-cluster --name "$name" --query '[cluster.{key: arn, created: createdAt}]' > {{.OUT}}-cluster-"$name".json
+        done
+      # Only the keys with tags that matter: the keys of AWS itself may refuse the call.
+      - '{{.AWS}} kms list-keys --query ''Keys[].KeyArn'' > {{.SWEEP_DIR}}/keys-{{.REGION}}.json'
+      - |
+        keys=$({{.X}} jq -r --slurpfile tagged {{.SWEEP_DIR}}/tagged-{{.REGION}}.json \
+          '.[] | select(IN($tagged[0][] | select(.Tags != []) | .ResourceARN))' {{.SWEEP_DIR}}/keys-{{.REGION}}.json)
+        for arn in $keys; do
+          {{.AWS}} kms describe-key --key-id "$arn" \
+            --query '[KeyMetadata.{key: Arn, created: CreationDate, state: KeyState}]' > {{.OUT}}-key-"${arn//[:\/]/_}".json
+        done
