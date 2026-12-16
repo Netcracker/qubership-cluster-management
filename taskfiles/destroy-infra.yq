@@ -1,0 +1,12 @@
+# One line per component that a workflow of the file destroys with OpenTofu and its destroy-infra does not, and one if
+# destroy-infra does not end with the network, as every destroy-infra must: the other components read its outputs (task
+# test:stacks). The load balancer reads the Services of a cluster, so without a cluster there is none. A file without
+# destroy-infra prints nothing.
+(.workflows | select(has("destroy-infra"))
+  | [.destroy-infra.steps[].command | split(" ") | .[2]] as $infra
+  | [.. | select(tag == "!!str") | select(test("^terraform destroy ")) | split(" ") | .[2]] | unique | .[] | . as $name
+  | select($name != "load-balancer") | select([$infra[] | select(. == $name)] | length == 0)
+  | filename + ": " + $name + " is missing"),
+(.workflows | select(has("destroy-infra")) | .destroy-infra.steps[-1]
+  | select(.command | test("^terraform destroy network( |$)") | not)
+  | filename + ": network is not the last step")

@@ -156,7 +156,8 @@ It has separate CIDRs, workspaces, and kubeconfig. Its deployment is sequential;
 so `task lab:deploy` approves them and a direct `atmos workflow` run asks. Its `destroy-staging` removes the Helm
 releases in the reverse order (applications, istio, envoy-gateway; the kiali release deletes its Kiali instance on
 uninstall), then Kubernetes and the network; its destroy steps pass `-auto-approve`, so a direct run does not ask.
-`destroy-infra` removes the network of a stack without a cluster.
+`destroy-infra` removes a stack without a cluster: what a failed apply left of the `kubernetes` component, then the
+network.
 
 ### Inheritance versus execution dependencies
 
@@ -422,9 +423,12 @@ partial deploy can still be destroyed. The Azure `destroy-staging` runs the same
 is disabled on destroy.
 If either branch fails, network deletion does not start.
 `task lab:destroy` runs `destroy-staging` when the OpenTofu state of the `kubernetes` component holds a cluster
-(writing the kubeconfig again first if it is missing). Without a cluster it runs `destroy-infra` (Nexus, ECR, the backup vault and the network;
-the network alone on Azure), or nothing when the network has no resources either, because the services workflow has no
-kubeconfig to work with. Real AWS always runs `destroy-staging`.
+(writing the kubeconfig again first if it is missing). Without a cluster the services workflow has no kubeconfig to
+work with, so it runs `destroy-infra`: Nexus, the IAM and KMS resources that a failed cluster apply left, ECR, the
+backup vault and the network (on Azure the cluster identity and the network). It runs nothing when the states of the
+network, `kubernetes` and Nexus are empty. A cluster that was created but never became ready counts as a cluster
+([After a failed or interrupted run](local-development.md#after-a-failed-or-interrupted-run)). Real AWS always runs
+`destroy-staging`.
 
 ## State and generated files
 
