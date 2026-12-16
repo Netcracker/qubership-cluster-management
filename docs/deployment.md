@@ -259,8 +259,8 @@ export TF_VAR_run_tags='{"qcm-run-id":"dev-1234","qcm-owner":"jdoe","qcm-flow":"
 
 ### Report of expired environments (AWS)
 
-`task cloud:sweep:plan` lists the environments of an AWS account whose run tags have expired. It only reads; nothing in
-this repository deletes an expired environment yet, and Azure and GCP have no report.
+`task cloud:sweep:plan` lists the environments of an AWS account whose run tags have expired. It only reads;
+[`task cloud:sweep:apply`](#removal-of-expired-environments-aws) deletes. Azure and GCP have neither.
 
 ```bash
 task cloud:sweep:plan REGIONS='eu-west-1 eu-central-1' SCOPE=dedicated ALLOWED_ACCOUNTS=111122223333
@@ -268,17 +268,23 @@ task cloud:sweep:plan REGIONS='eu-west-1 eu-central-1' SCOPE=dedicated ALLOWED_A
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `REGIONS` | `AWS_REGION`, else `AWS_DEFAULT_REGION` | Every region in which temporary environments run, separated by spaces. A region that is not listed is not checked |
+| `REGIONS` | `AWS_REGION`, else `AWS_DEFAULT_REGION` | Every region in which temporary environments run, separated by spaces. A run that exists only in a region that is not listed shows up by its IAM roles alone |
 | `SCOPE` | `shared` | `dedicated`: the account holds temporary environments only. Then a resource of this project without run tags is reported too |
 | `ALLOWED_ACCOUNTS` | none | Account ids in which an environment may be marked for deletion |
 | `MAX_RUNS` | `3` | With more expired runs than this, doubtful ones included, none is marked for deletion |
+| `MAX_RESOURCES` | `40` | A run with more resources to delete than this is not marked for deletion. A full stack with one node has about 30; each node and each volume of a claim adds to it |
 
 The credentials come from the AWS variables of the shell (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
 `AWS_SESSION_TOKEN`). `AWS_PROFILE` is not used: when it is set without the keys, the task stops.
 
 The credentials need read access: `tag:GetResources`, `ec2:Describe*`, `elasticloadbalancing:Describe*`,
 `eks:List*` and `eks:Describe*`, `kms:ListKeys` and `kms:DescribeKey`, `iam:GetAccountAuthorizationDetails`,
-`iam:ListOpenIDConnectProviders` and `iam:GetOpenIDConnectProvider`.
+`iam:ListOpenIDConnectProviders` and `iam:GetOpenIDConnectProvider`. `iam:GetAccountAuthorizationDetails` is broad: it
+also returns every policy of the account. The task keeps only the names, creation times and tags of users and roles, in
+a directory that only its owner can read. Delete `.local-runtime/sweep` when you no longer need the plan.
+
+The task also looks for run tags in every region that is enabled in the account, not only in `REGIONS`. A policy that
+denies calls to some regions makes the task fail, so it must let the role of the task read there.
 
 The task prints one line per run, with its stacks and its number of resources, and writes the whole plan to
 `.local-runtime/sweep/plan.json`. A run gets one of three decisions:
@@ -289,9 +295,12 @@ The task prints one line per run, with its stacks and its number of resources, a
 - `report`: it has expired, but a person has to look. The output says why:
   - the account is shared or not in `ALLOWED_ACCOUNTS`, or more than `MAX_RUNS` runs have expired;
   - a resource of the same stack (`tenant`, `stage`, `environment`) has no valid run tags or belongs to another run;
-  - the resources of the run belong to several stacks, have no stack tags, or differ in expiry, owner or flow;
+  - the run has more than `MAX_RESOURCES` resources to delete, or some in a region that is not in `REGIONS`;
+  - the resources of the run belong to several stacks, have no stack tags or some that the modules would not write, or
+    differ in expiry, owner or flow;
   - the expiry does not fit the first resource of the run: it is earlier, or later than such a run may live (6 hours
     for `nightly`, 25 hours for `dev`), or no resource has a creation time;
+  - a resource is of a type that [taskfiles/sweep-aws.json](../taskfiles/sweep-aws.json) does not list;
   - the run holds only resources that the task never marks for deletion.
 
 The task fails when an environment has expired, when a resource has incomplete run tags or, with `SCOPE=dedicated`, when
@@ -302,11 +311,83 @@ To keep an expired environment for a while, change `qcm-expires-at` on one of it
 resources of the run then differ in expiry, so the run is only reported. The next deployment of the component that owns
 the resource sets the old value again.
 
-Resources that hold data of others (ECR and CodeArtifact repositories, backup vaults) are only reported, and so are
-types that the modules do not create. [taskfiles/sweep-aws.json](../taskfiles/sweep-aws.json) lists every type. A
-resource without any tag is invisible to the task, and so is one outside EC2 and IAM that the tagging API of AWS does
-not list. A deleted resource outside EC2 and IAM, such as a node group or an add-on, may stay in that list for some
+Resources that hold data of others (ECR and CodeArtifact repositories, backup vaults) are only reported. So is a KMS key,
+unless it encrypts clusters of the run and no other cluster: it may belong to a backup vault or to packages that stay.
+No key is deleted while some cluster names its key by an alias, because the task cannot tell which key that is.
+The task does not see what else uses the key of a cluster, so do not give that key to image repositories or volumes.
+[taskfiles/sweep-aws.json](../taskfiles/sweep-aws.json) lists what the task does with every type.
+
+A resource without any tag is invisible to the task, and so is one outside EC2 and IAM that the tagging API of AWS does
+not list. A deleted resource outside EC2 and IAM, such as an add-on or a backup vault, may stay in that list for some
 time; a later run of the same stack is then only reported.
+
+An environment whose `envoy-gateway` entry keeps the type `LoadBalancer` is only reported as well: without a controller
+of its own the cluster then creates a Classic Load Balancer, a type that the task does not know. Delete the Service of
+the entry first, or use `NodePort`.
+
+### Removal of expired environments (AWS)
+
+`task cloud:sweep:apply` makes the same report and then deletes what its plan lists for each run with the decision
+`delete`. It is off by default: it ends after the plan unless `SWEEP_APPLY` is the id of the account that the credentials
+belong to. No setting skips a rule of the report, so it never deletes in a shared account or in one that
+`ALLOWED_ACCOUNTS` does not list. `task lab:destroy` and `atmos terraform destroy` remain the normal way to remove an
+environment; this one is for those that were left behind.
+
+Start without the switch and read what would go and what would stay:
+
+```bash
+task cloud:sweep:apply REGIONS='eu-west-1 eu-central-1' SCOPE=dedicated ALLOWED_ACCOUNTS=111122223333
+```
+
+Then the same with the switch:
+
+```bash
+task cloud:sweep:apply REGIONS='eu-west-1 eu-central-1' SCOPE=dedicated ALLOWED_ACCOUNTS=111122223333 SWEEP_APPLY=111122223333
+```
+
+- The second start scans the account again and never uses the plan of an earlier one. A run that has expired in between
+  is deleted too, although the first report showed it as live.
+- `SWEEP_APPLY` also counts when it comes from the environment, so do not export it in a shell or for a whole pipeline.
+- Before the first deletion it compares the AWS identity with the one of the scan. Before the first deletion of a run it
+  reads the tags of every resource that it is about to delete there again, and once more before each deletion. A tag that
+  changed after the scan on one of these resources, such as a later expiry, therefore stops the task with the whole run
+  in place.
+  A change after the first deletion stops it only when that resource is next; what is gone by then stays gone.
+- To stop it, create the file that it names at the start (`touch .local-runtime/sweep-apply.<id>/stop`); it ends before
+  the next deletion. A `SIGTERM` to `task` is not enough: Task lets the running command finish. The file stops this start
+  only: switch off the schedule as well, or the next one goes on.
+- It waits until node groups and clusters are gone before it touches the network and IAM.
+- The first difference or failed call stops the whole task, the other runs included. It prints what is left; after the
+  cause is gone, a new start continues from a new scan.
+- It deletes nothing outside the plan. Network interfaces that keep a security group or a subnet in use for more than
+  10 minutes are listed, and the task stops.
+- A KMS key cannot be used from the moment its deletion is scheduled. It gets the longest waiting period, 30 days; until
+  then `aws kms cancel-key-deletion` and then `aws kms enable-key` bring it back, without its alias. Right before, the
+  task looks at the keys of all clusters again and stops when one uses this key. Everything else is gone at once, the
+  data on the volumes included.
+- Repositories, backup vaults, backup plans and their KMS keys stay. So does the key of a cluster that an earlier,
+  interrupted start deleted. The task then ends with an error, even when everything else is gone; `report` in its
+  `plan.json` lists them. Delete them by hand: until then their run counts as expired, also for `MAX_RUNS`, and later
+  runs of the same stack are only reported.
+- Each start keeps its scan and plan in `.local-runtime/sweep-apply.<id>/`. It lists the users and roles of the account;
+  delete it when the task has ended and you have dealt with what it left.
+- The Terraform state of the environment stays. Delete it before the same stack is deployed again.
+
+Use a separate role for this task and leave the report its read-only one. Besides the permissions of the report the role
+needs the calls below; limit those that support it with conditions on both `aws:ResourceTag/managed-by` and
+`aws:ResourceTag/qcm-run-id`.
+
+Whoever may write these tags decides what this task deletes. Allow writes of `managed-by` and of the `qcm-*` tags only to
+the role that deploys the environments, for example with a condition on `aws:TagKeys` in a service control policy.
+
+- `eks:ListTagsForResource`, `eks:DeleteNodegroup`, `eks:DeleteCluster`
+- `ec2:TerminateInstances`, `ec2:RevokeSecurityGroupIngress`, `ec2:RevokeSecurityGroupEgress`,
+  `ec2:DetachInternetGateway` and `ec2:Delete*` for `Volume`, `VpcEndpoints`, `SecurityGroup`, `Subnet`, `RouteTable`,
+  `InternetGateway`, `Vpc`, `LaunchTemplate` and `KeyPair`
+- `elasticloadbalancing:DeleteLoadBalancer`, `elasticloadbalancing:DeleteTargetGroup`
+- `iam:ListRoleTags`, `iam:ListAttachedRolePolicies`, `iam:ListRolePolicies`, `iam:DetachRolePolicy`,
+  `iam:DeleteRolePolicy`, `iam:DeleteRole`, `iam:ListOpenIDConnectProviderTags`, `iam:DeleteOpenIDConnectProvider`
+- `kms:ListResourceTags`, `kms:ListAliases`, `kms:DeleteAlias`, `kms:ScheduleKeyDeletion`
 
 ## Existing infrastructure (AWS)
 

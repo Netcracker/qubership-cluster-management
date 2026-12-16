@@ -1,0 +1,24 @@
+eks delete-nodegroup --cluster-name c-old --nodegroup-name ng
+eks delete-cluster --name c-old
+ec2 terminate-instances --instance-ids i-old
+elbv2 delete-load-balancer --load-balancer-arn arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/net/lb-old/1a
+elbv2 delete-target-group --target-group-arn arn:aws:elasticloadbalancing:us-east-1:111122223333:targetgroup/tg-old/2b
+ec2 delete-volume --volume-id vol-old
+ec2 delete-vpc-endpoints --vpc-endpoint-ids vpce-old --query not_null(Unsuccessful, `[]`)[].Error.Message --output text
+ec2 revoke-security-group-ingress --group-id sg-old1 --security-group-rule-ids sgr-in1 sgr-in2
+ec2 revoke-security-group-egress --group-id sg-old1 --security-group-rule-ids sgr-out
+ec2 delete-security-group --group-id sg-old1
+ec2 delete-security-group --group-id sg-old2
+ec2 delete-subnet --subnet-id subnet-old
+ec2 delete-route-table --route-table-id rtb-old
+ec2 detach-internet-gateway --internet-gateway-id igw-old --vpc-id vpc-old
+ec2 delete-internet-gateway --internet-gateway-id igw-old
+ec2 delete-vpc --vpc-id vpc-old
+ec2 delete-launch-template --launch-template-id lt-old
+ec2 delete-key-pair --key-pair-id key-old
+iam detach-role-policy --role-name r-old --policy-arn arn:aws:iam::aws:policy/P
+iam delete-role-policy --role-name r-old --policy-name inline
+iam delete-role --role-name r-old
+iam delete-open-id-connect-provider --open-id-connect-provider-arn arn:aws:iam::111122223333:oidc-provider/oidc-old
+kms delete-alias --alias-name alias/k-old
+kms schedule-key-deletion --key-id arn:aws:kms:us-east-1:111122223333:key/k-old --pending-window-in-days 30
