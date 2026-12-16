@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # Stands in for curl in `task test:sweep:plan`, which needs answers that differ from call to call. Called with the
 # directory of the case first, then the arguments of curl; reads the config of curl on its input, as the real tasks
 # send it. Writes the arguments to args.txt and the URL to urls.txt, refuses a call without the token in its config,
@@ -14,6 +15,7 @@ token=${AZURE_ACCESS_TOKEN:-${GOOGLE_OAUTH_ACCESS_TOKEN:-}}
 [ "$(sed -n 's/^header = "\(.*\)"$/\1/p' <<< "$config")" = "Authorization: Bearer $token" ] || { echo 'refused by the test: no token in the config' >&2; exit 97; }
 case "$*" in "--config - "*) ;; *) echo "refused by the test: $*" >&2; exit 98 ;; esac
 n=0
+# shellcheck disable=SC2094 # the script ends right after it edits the file that the loop reads
 while IFS='|' read -r pattern answer; do
   n=$((n + 1))
   # shellcheck disable=SC2254 # the pattern is a pattern

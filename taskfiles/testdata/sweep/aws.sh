@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # Stands in for the AWS CLI in `task test:sweep:apply`, which needs an account that changes between two calls; no task
 # setting can do that. Writes every call to calls.txt and answers with the first line of answers.txt whose pattern
 # matches: "pattern|answer". FAIL as the answer fails the call, "ONCE answer" is used for one call only, and
@@ -7,6 +8,7 @@ dir=$1
 shift 3 # the directory, --output json
 echo "$*" >> "$dir/calls.txt"
 n=0
+# shellcheck disable=SC2094 # the script ends right after it edits the file that the loop reads
 while IFS='|' read -r pattern answer; do
   n=$((n + 1))
   # shellcheck disable=SC2254 # the pattern is a pattern
