@@ -20,7 +20,7 @@ image keeps no other developer tools. How to run an operator task:
 | kubectl | 1.34.3 | tools image |
 | Helm, helm-diff | 4.3.1, 3.15.13 | tools image |
 | Helmfile | 1.8.1 | tools image |
-| AWS CLI | 2.37.9, 17 service models (`AWSCLI_SERVICES`) | tools image |
+| AWS CLI | 2.37.9, 18 service models (`AWSCLI_SERVICES`) | tools image |
 | Kubemarine | 0.55.0 | tools image |
 | sops, age | 3.13.3, 1.3.2 | tools image |
 | crane, yq | 0.22.1, 4.53.6 | tools image |
@@ -43,7 +43,7 @@ with the same input share one image, others build their own. `task image:prune` 
 
 Edit the [Dockerfile](../Dockerfile); `task image` (or any task that starts the tools container) rebuilds it.
 
-1. **AWS CLI service:** the image keeps 17 service models. Append the name (as in `aws <service>`) to `AWSCLI_SERVICES`
+1. **AWS CLI service:** the image keeps 18 service models. Append the name (as in `aws <service>`) to `AWSCLI_SERVICES`
    (an empty value keeps all of them), rebuild, and check with `task run -- aws <service> help`.
 2. **Helm plugin:** add a pinned, sha256-verified download like the `helm-diff` part of the `helm` stage, installed
    into `/plugins`, which the final image copies to `HELM_PLUGINS=/usr/local/share/helm/plugins` (readable by any uid).

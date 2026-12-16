@@ -25,6 +25,19 @@ includes:
   lint:
     taskfile: taskfiles/lint.yml
     dir: .
+  # `task cloud:sweep:plan` (also `:azure` and `:gcp`) and `cloud:sweep:apply`: report and removal of expired temporary environments.
+  cloud:
+    taskfile: taskfiles/sweep.yml
+    dir: .
+    vars:
+      AWS_CLI: aws
+      CURL: curl
+      AZURE_API: https://management.azure.com
+      GCP_COMPUTE_API: https://compute.googleapis.com/compute/v1
+      GCP_CONTAINER_API: https://container.googleapis.com/v1
+      SWEEP_DIR: .local-runtime/sweep
+      APPLY_DIR: .local-runtime/sweep-apply
+      WAIT_SECONDS: '15'
 
 vars:
   # The dev image is named after its build input, so a checkout with another Dockerfile builds another tag instead of
@@ -67,6 +80,7 @@ vars:
     LOGS_UPLOAD_URL LOGS_GCS_HMAC_ACCESS_ID LOGS_GCS_HMAC_SECRET AWS_ENDPOINT_URL_S3
     QCM_SEED_VPC_ID QCM_SEED_SUBNET_A_ID QCM_SEED_SUBNET_B_ID QCM_SEED_NODE_SECURITY_GROUP_ID
     QCM_SEED_NEXUS_SECURITY_GROUP_ID QCM_SEED_NODE_ROLE_ARN QCM_SEED_EBS_CSI_ROLE_ARN QCM_SEED_KMS_KEY_ARN QCM_SEED_CLUSTER_NAME
+    TF_VAR_run_tags
   # Prefix that runs a command in the tools container (no stdin: it would swallow the caller's).
   X: >-
     docker exec{{range splitList " " .TOOLS_ENV}} -e {{.}}{{end}} -w "{{.ROOT_DIR}}" {{.TOOLS}}
@@ -263,6 +277,10 @@ tasks:
       - task: test:upgrade-plan-filter
       - task: test:admission
       - task: test:crds
+      - task: test:entry-tags
+      - task: test:sweep
+      - task: test:sweep:apply
+      - task: test:sweep:plan
 
   test:admission:
     desc: The lease times that lab:up admission compares sort in creation order (two throwaway Docker networks)
@@ -375,7 +393,8 @@ tasks:
       # Locks are part of the change under review: init must not rewrite them.
       - '{{.X}} tofu -chdir={{.MODULE}} init -backend=false -input=false -lockfile=readonly -no-color >/dev/null'
       - '{{.X}} tofu -chdir={{.MODULE}} validate -no-color'
-      - cmd: '{{.X}} tofu -chdir={{.MODULE}} test -no-color'
+      # The run tags of a temporary environment in this shell are not an input of the tests.
+      - cmd: '{{.X}} env -u TF_VAR_run_tags tofu -chdir={{.MODULE}} test -no-color'
         if: test -d {{.MODULE}}/tests
 
   test:lab-fixtures:
@@ -538,6 +557,327 @@ tasks:
     cmds:
       - for: [envoy-gateway, istio, argocd, kiali, minio, headlamp]
         cmd: '{{.X}} atmos helmfile template {{.ITEM}} -s {{.STACK}} --skip-deps >/dev/null'
+
+  test:sweep:
+    desc: 'Every resource type of the modules is in the table of its cloud (taskfiles/sweep-*.json), and the rules of taskfiles/sweep.jq never select a live, permanent or doubtful environment'
+    deps: [tools:up]
+    silent: true
+    vars:
+      TYPES:
+        sh: >-
+          find components/terraform/aws -name .terraform -prune -o -name '*.tf' -exec grep -hoE '^resource "aws_[a-z0-9_]+"' {} +
+          | cut -d'"' -f2 | sort -u | tr '\n' ' '
+    cmds:
+      - >-
+        test -n '{{.TYPES}}' || { echo 'test:sweep: no resource types found in components/terraform/aws'; exit 1; }
+      - >-
+        {{.X}} jq -r -L taskfiles 'include "sweep"; [table_problems($ARGS.positional)] | if . == [] then empty
+        else "taskfiles/sweep-aws.json:\n\(join("\n"))\n" | halt_error(1) end' taskfiles/sweep-aws.json --args {{.TYPES}}
+      - >-
+        {{.X}} jq -n -r -L taskfiles --slurpfile table taskfiles/sweep-aws.json
+        -f taskfiles/testdata/sweep/cases.jq
+      - >-
+        for type in $({{.X}} jq -r '.[] | select(.action == "delete") | .type' taskfiles/sweep-aws.json); do
+        [ "$(grep -cw "$type" taskfiles/sweep.yml)" -ge 2 ] || { echo "taskfiles/sweep.yml: sweep:apply cannot check or delete a $type"; exit 1; }; done
+      - task: sweep:cloud
+        vars: { CLOUD: azure, PREFIX: azurerm }
+      - task: sweep:cloud
+        vars: { CLOUD: gcp, PREFIX: google }
+
+  sweep:cloud:
+    internal: true
+    silent: true
+    vars:
+      TYPES:
+        sh: >-
+          find components/terraform/{{.CLOUD}} -name .terraform -prune -o -name '*.tf' -exec grep -hoE '^resource "{{.PREFIX}}_[a-z0-9_]+"' {} +
+          | cut -d'"' -f2 | sort -u | tr '\n' ' '
+    cmds:
+      - >-
+        test -n '{{.TYPES}}' || { echo 'test:sweep: no resource types found in components/terraform/{{.CLOUD}}'; exit 1; }
+      - >-
+        {{.X}} jq -r -L taskfiles 'include "sweep"; [table_problems($ARGS.positional)] | if . == [] then empty
+        else "taskfiles/sweep-{{.CLOUD}}.json:\n\(join("\n"))\n" | halt_error(1) end' taskfiles/sweep-{{.CLOUD}}.json --args {{.TYPES}}
+      - >-
+        {{.X}} jq -n -r -L taskfiles --slurpfile table taskfiles/sweep-{{.CLOUD}}.json
+        -f taskfiles/testdata/sweep/cases-{{.CLOUD}}.jq
+
+  test:sweep:apply:
+    desc: 'cloud:sweep:apply deletes an expired environment in the right order and makes no changing call when one of its stops applies (a stand-in for the AWS CLI, no account)'
+    deps: [tools:up]
+    silent: true
+    vars:
+      NEW_OWNER: '[{"tags":[{"Key":"qcm-run-id","Value":"other"}]}]'
+      ELSEWHERE: '[{"ResourceARN":"arn:aws:eks:eu-west-1:111122223333:cluster/c","Tags":[{"Key":"qcm-run-id","Value":"old"}]}]'
+      # The tags that the run "old" has in the plan.
+      OLD: >-
+        [{"tags":[{"Key":"managed-by","Value":"qubership-cluster-management"},{"Key":"tenant","Value":"t"},{"Key":"stage","Value":"s"},{"Key":"environment","Value":"env-old"},{"Key":"qcm-run-id","Value":"old"},{"Key":"qcm-owner","Value":"me"},{"Key":"qcm-flow","Value":"dev"},{"Key":"qcm-expires-at","Value":"1700000000"}]}]
+      LATER: '{{.OLD | replace "1700000000" "4100000000"}}'
+      PLANTED: .local-runtime/sweep-planted.json
+      STANDIN: .local-runtime/sweep-test
+      KEPT: .local-runtime/sweep-kept
+      FAKE: 'bash {{.ROOT_DIR}}/taskfiles/testdata/sweep/aws.sh {{.ROOT_DIR}}/{{.STANDIN}}'
+      ENDPOINT: ec2 delete-vpc-endpoints --vpc-endpoint-ids vpce-old --query not_null(Unsuccessful, `[]`)[].Error.Message --output text
+    cmds:
+      # WANT: text of the output. CHANGES: the changing calls, a file or the last one ("none": there is no such call).
+      - task: sweep:case
+        vars: { NAME: no switch, ARGS: SWEEP_APPLY= APPLY=yes, WANT: that needs SWEEP_APPLY }
+      - task: sweep:case
+        vars: { NAME: another switch, ARGS: SWEEP_APPLY=yes, WANT: SWEEP_APPLY must be the id }
+      - task: sweep:case
+        vars: { NAME: the switch for another account, ARGS: SWEEP_APPLY=999999999999, WANT: 'SWEEP_APPLY is not the account of the credentials, 111122223333' }
+      - task: sweep:case
+        vars: { NAME: shared account, ARGS: SCOPE=shared, WANT: the account is shared }
+      - task: sweep:case
+        vars: { NAME: no allowed account, ARGS: ALLOWED_ACCOUNTS=, WANT: is not in ALLOWED_ACCOUNTS }
+      - task: sweep:case
+        vars: { NAME: another allowed account, ARGS: ALLOWED_ACCOUNTS=999999999999, WANT: is not in ALLOWED_ACCOUNTS }
+      - task: sweep:case
+        vars: { NAME: too many runs, ARGS: MAX_RUNS=0, WANT: MAX_RUNS is 0 }
+      - task: sweep:case
+        vars: { NAME: too many resources, ARGS: MAX_RESOURCES=18, WANT: 'it has 19 resources to delete, MAX_RESOURCES is 18' }
+      - task: sweep:case
+        vars: { NAME: another region, ANSWERS: '*eu-west-1*get-resources*Key=qcm-run-id*|{{.ELSEWHERE}}', WANT: 'region eu-west-1, which is not in REGIONS' }
+      - task: sweep:case
+        vars: { NAME: another region with EC2 resources, ANSWERS: '*eu-west-1*describe-tags*qcm-run-id*|[{"region":"eu-west-1","tags":[{"Key":"qcm-run-id","Value":"old"}]}]', WANT: 'region eu-west-1, which is not in REGIONS' }
+      - task: sweep:case
+        vars: { NAME: a list of regions without the one to clean, ANSWERS: '*describe-regions*|', WANT: AWS does not list us-east-1 }
+      - task: sweep:case
+        vars: { NAME: not a region, ARGS: "REGIONS='us-east-1;id'", WANT: Set REGIONS }
+      - task: sweep:case
+        vars: { NAME: a failed call of the scan, ANSWERS: '*eu-west-1*describe-tags*|FAIL', WANT: refused by the test }
+      - task: sweep:case
+        vars: { NAME: other credentials after the plan, ANSWERS: '*get-caller-identity*|ONCE {"account":"111122223333","arn":"arn:aws:iam::111122223333:user/first"}', WANT: the credentials are not the ones of the plan }
+      - task: sweep:case
+        vars: { NAME: other tags after the plan, ANSWERS: '*eks list-tags-for-resource*|{{.NEW_OWNER}}', WANT: 'qcm-run-id is other, the plan has old' }
+      - task: sweep:case
+        vars: { NAME: tags that cannot be read, ANSWERS: '*eks list-tags-for-resource*|FAIL', WANT: '19 resources of the plan are left' }
+      # The key is the last one in the plan: every resource is looked at before the first one goes.
+      - task: sweep:case
+        vars: { NAME: a later expiry on the last resource, ANSWERS: '*kms list-resource-tags*|{{.LATER}}', WANT: 'qcm-expires-at is 4100000000, the plan has 1700000000' }
+      - task: sweep:case
+        vars: { NAME: a profile without keys, ONLY_PROFILE: 'yes', WANT: AWS_PROFILE is not used here }
+      # An account with nothing of ours; somebody puts a plan into the directory of the task while it scans.
+      - >-
+        echo '{"regions":["us-east-1"],"runs":[{"run_id":"old","decision":"delete","delete":[{"type":"aws_vpc","id":"vpc-old","region":"us-east-1","tags":{}}]}]}'
+        > {{.PLANTED}}
+      - defer: rm -f {{.PLANTED}}
+      - task: sweep:case
+        vars: { NAME: a plan from outside, ANSWERS: '*get-caller-identity*|PLANT {"account":"111122223333","arn":"arn:aws:iam::111122223333:user/u"}\n*describe-regions*|us-east-1', EMPTY: 'yes', RC: '0' }
+      # Stops after the first deletions: nothing follows the last call, and the output lists what is left.
+      - task: sweep:case
+        vars: { NAME: other tags after the first deletion, ANSWERS: "*describe-subnets*|ONCE {{.OLD}}\n*describe-subnets*|{{.NEW_OWNER}}", WANT: '9 resources of the plan are left', CHANGES: ec2 delete-security-group --group-id sg-old2 }
+      - task: sweep:case
+        vars: { NAME: a network interface of somebody else, ANSWERS: '*describe-network-interfaces*|eni-x', WANT: 'take too long: eni-x', CHANGES: "{{.ENDPOINT}}" }
+      - task: sweep:case
+        vars: { NAME: a deletion that fails, ANSWERS: '*delete-volume*|FAIL', WANT: '13 resources of the plan are left', CHANGES: ec2 delete-volume --volume-id vol-old }
+      - task: sweep:case
+        vars: { NAME: a rule that stays, ANSWERS: '*revoke-security-group-ingress*|FAIL', WANT: '11 resources of the plan are left', CHANGES: ec2 revoke-security-group-ingress --group-id sg-old1 --security-group-rule-ids sgr-in1 sgr-in2 }
+      - task: sweep:case
+        vars: { NAME: a wait that fails, ANSWERS: '*wait nodegroup-deleted*|FAIL', WANT: '19 resources of the plan are left', CHANGES: eks delete-nodegroup --cluster-name c-old --nodegroup-name ng }
+      - task: sweep:case
+        vars: { NAME: a refused endpoint, ANSWERS: '*delete-vpc-endpoints*|in use', WANT: 'vpce-old: in use', CHANGES: "{{.ENDPOINT}}" }
+      - task: sweep:case
+        vars: { NAME: the stop file, ANSWERS: '*wait cluster-deleted*|STOP ', WANT: '17 resources of the plan are left', CHANGES: eks delete-cluster --name c-old }
+      - task: sweep:case
+        vars: { NAME: a gateway of another network, ANSWERS: '*describe-internet-gateways --internet-gateway-ids*|vpc-prod', WANT: 'igw-old is attached to vpc-prod, which is not in the plan', CHANGES: ec2 delete-route-table --route-table-id rtb-old }
+      # The whole run but its key. The second list of clusters is the one right before the key goes.
+      - for: ['arn:aws:kms:us-east-1:111122223333:key/k-old', 'arn:aws:kms:us-east-1:111122223333:alias/k-old']
+        task: sweep:case
+        vars: { NAME: 'a new cluster with {{.ITEM}}', ANSWERS: "*list-clusters*|ONCE c-old c-new c-prod\n*list-clusters*|c-late\n*describe-cluster --name c-late *not_null(cluster.encryptionConfig,*keyArn*|{{.ITEM}}", WANT: 'cluster c-late encrypts with {{.ITEM}}', CHANGES: iam delete-open-id-connect-provider --open-id-connect-provider-arn arn:aws:iam::111122223333:oidc-provider/oidc-old }
+      - task: sweep:case
+        vars: { NAME: the whole run, WANT: something above needs a person, CHANGES: taskfiles/testdata/sweep/changes.txt }
+
+      # The real tasks know no stand-in: neither the environment nor the command line can replace the AWS CLI.
+      - >-
+        rm -rf {{.STANDIN}}/calls.txt {{.KEPT}}; [ ! -e .local-runtime/sweep ] || mv .local-runtime/sweep {{.KEPT}};
+        rc=0; NO_PROXY=localhost no_proxy=localhost AWS_CLI={{.FAKE | shellQuote}} AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_ENDPOINT_URL=http://localhost:1
+        task cloud:sweep:plan REGIONS=us-east-1 AWS_CLI={{.FAKE | shellQuote}} > {{.STANDIN}}/output.txt 2>&1 || rc=$?;
+        rm -rf .local-runtime/sweep; [ ! -e {{.KEPT}} ] || mv {{.KEPT}} .local-runtime/sweep;
+        [ "$rc" != 0 ] || { echo 'test:sweep:apply: sweep:plan passed without AWS'; exit 1; };
+        grep -q 'Could not connect to the endpoint' {{.STANDIN}}/output.txt && [ ! -e {{.STANDIN}}/calls.txt ]
+        || { cat {{.STANDIN}}/output.txt; echo 'test:sweep:apply: sweep:plan did not use the AWS CLI'; exit 1; }
+
+  test:sweep:plan:
+    desc: 'cloud:sweep:plan:azure and :gcp read every page, stop at an error, a next page on another host or a doubtful answer, give curl the token only as its input and use only GET (a stand-in for curl, no account)'
+    deps: [tools:up]
+    silent: true
+    vars:
+      S: 11111111-1111-1111-1111-111111111111
+      LIST: '[{"id":"/subscriptions/{{.S}}/resourceGroups/env-old/providers/Microsoft.Compute/disks/d","type":"Microsoft.Compute/disks","createdTime":"2023-11-14T12:00:00Z"}]'
+      OLD: '{"managed-by":"qubership-cluster-management","tenant":"t","stage":"s","environment":"env-old","qcm-run-id":"old","qcm-owner":"me","qcm-flow":"dev","qcm-expires-at":"1700000000"}'
+      AZURE_PAGE: 'https://azure.test/subscriptions/{{.S}}/resources?page=2'
+    cmds:
+      # WANT: text of the output. CALLED: text of the URLs that curl got. NOT_STORED: text that no file of the scan has. NOT_CALLED: text that none of them has. EVERY: text that all of them have.
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: an expired run, WANT: 'delete old (dev, me)', CALLED: 'resourcegroups?api-version=2021-04-01' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: the creation times are asked for, WANT: 'delete old (dev, me)', CALLED: 'resources?$expand=createdTime&api-version=2021-04-01' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: no allowed account, ALLOWED: '', WANT: 'is not in ALLOWED_ACCOUNTS' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: no subscription, SUB: '', WANT: 'Set SUBSCRIPTION', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a quote in the URL of the next page, ANSWERS: '*/resourcegroups?*|{"value":[],"nextLink":"https://azure.test/x\\"y"}', WANT: 'characters that a URL does not have', NOT_CALLED: azure.test/x, NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a line break in the URL of the next page, ANSWERS: '*/resourcegroups?*|{"value":[],"nextLink":"https://azure.test/x\\ny"}', WANT: 'characters that a URL does not have', NOT_CALLED: azure.test/x, NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a second page, ANSWERS: '*resources?*|ONCE {"value":[],"nextLink":"{{.AZURE_PAGE}}"}', WANT: 'delete old (dev, me)', CALLED: 'resources?page=2' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a foreign resource on the second page, ANSWERS: '*page=2*|{"value":{{.LIST}}}\n*resources?*|ONCE {"value":[],"nextLink":"{{.AZURE_PAGE}}"}', WANT: 'holds a resource of no run or of another run' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: settings of a resource, ANSWERS: '*resources?*|{"value":[{"id":"/subscriptions/{{.S}}/resourceGroups/env-old/providers/Microsoft.Compute/disks/d","type":"Microsoft.Compute/disks","tags":{{.OLD}},"createdTime":"2023-11-14T12:00:00Z","properties":{"customData":"s3cret"}}]}', WANT: 'delete old (dev, me)', NOT_STORED: s3cret }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a lock, ANSWERS: '*/locks?*|{"value":[{"id":"/subscriptions/{{.S}}/resourceGroups/env-old/providers/Microsoft.Authorization/locks/l"}]}', WANT: 'has a lock' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: an HTTP error, ANSWERS: '*/locks?*|FAIL 403', WANT: 'returned error: 403', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a next page on another host, ANSWERS: '*/resourcegroups?*|{"value":[],"nextLink":"https://evil.test/x"}', WANT: 'not on https://azure.test/', NOT_CALLED: evil, NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a next page on a longer host name, ANSWERS: '*/resourcegroups?*|{"value":[],"nextLink":"https://azure.test.evil.test/x"}', WANT: 'not on https://azure.test/', NOT_CALLED: evil, NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: an answer that is not JSON, ANSWERS: '*/locks?*|<html>sign in</html>', WANT: 'is not JSON', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: an answer without a list, ANSWERS: '*/locks?*|{}', WANT: 'the answer has no list', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: an empty answer, ANSWERS: '*/locks?*|', WANT: 'the answer is not one JSON document', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: an account of another cloud, ALLOWED: '111122223333', WANT: 'ALLOWED_ACCOUNTS must list subscription ids', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a subscription that is not a GUID, SUB: 'x/../y', WANT: 'Set SUBSCRIPTION', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: no token, TOKEN: '', WANT: 'Set AZURE_ACCESS_TOKEN', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a token with a quote, TOKEN: 'a"b', WANT: 'is empty or not a token', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: an expired run, WANT: 'delete old (dev, me)', CALLED: 'aggregated/forwardingRules' }
+      # Only the fields that the report needs, on every page; the settings of VMs and clusters stay in the cloud.
+      - for:
+          - 'aggregated/instances?fields=items/*/instances(selfLink,labels,creationTimestamp,deletionProtection),items/*/warning/code,warning/code,unreachables,nextPageToken'
+          - 'aggregated/disks?fields=items/*/disks(selfLink,labels,creationTimestamp,status),items/*/warning/code,warning/code,unreachables,nextPageToken'
+          - 'aggregated/addresses?fields=items/*/addresses(selfLink,labels,creationTimestamp),items/*/warning/code,warning/code,unreachables,nextPageToken'
+          - 'aggregated/forwardingRules?fields=items/*/forwardingRules(selfLink,labels,creationTimestamp),items/*/warning/code,warning/code,unreachables,nextPageToken'
+          - 'locations/-/clusters?fields=clusters(selfLink,location,resourceLabels,createTime,status),missingZones'
+        task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: the fields that are asked for, WANT: 'delete old (dev, me)', CALLED: '{{.ITEM}}', EVERY: 'fields=' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: no allowed account, ALLOWED: '', WANT: 'is not in ALLOWED_ACCOUNTS' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: no project, PROJ: '', WANT: 'Set PROJECT', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: a second page, ANSWERS: '*aggregated/disks*|ONCE {"items":{},"nextPageToken":"t 2"}\n*aggregated/disks*|{"items":{}}', WANT: 'delete old (dev, me)', CALLED: 'unreachables,nextPageToken&pageToken=t%202', EVERY: 'fields=' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: a warning, ANSWERS: '*aggregated/disks*|{"items":{"zones/z-a":{"warning":{"code":"UNREACHABLE"}}}}', WANT: 'warning UNREACHABLE', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: a warning of the whole answer, ANSWERS: '*aggregated/disks*|{"items":{},"warning":{"code":"PARTIAL_SUCCESS"}}', WANT: 'warning PARTIAL_SUCCESS', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: unreachable places, ANSWERS: '*aggregated/addresses*|{"items":{},"unreachables":["zones/z-b"]}', WANT: 'unreachable: zones/z-b', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: missing zones, ANSWERS: '*/clusters*|{"clusters":[],"missingZones":["z-b"]}', WANT: 'missing zones: z-b', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: an HTTP error, ANSWERS: '*/clusters*|FAIL 403', WANT: 'returned error: 403', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: an answer without a list, ANSWERS: '*aggregated/instances*|{}', WANT: 'the answer has no list', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: a VM with deletion protection, ANSWERS: '*aggregated/instances*|{"items":{"zones/us-central1-a":{"instances":[{"selfLink":"https://compute.test/v1/i","labels":{{.OLD}},"creationTimestamp":"2023-11-14T12:00:00Z","deletionProtection":true}]}}}', WANT: 'has deletion protection' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: an account of another cloud, ALLOWED: '111122223333', WANT: 'ALLOWED_ACCOUNTS must list project ids', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: a project that is not a project id, PROJ: 'p/../q', WANT: 'Set PROJECT', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: no token, TOKEN: '', WANT: 'Set GOOGLE_OAUTH_ACCESS_TOKEN', NOPLAN: 'yes' }
+
+  sweep:plan:case:
+    internal: true
+    silent: true
+    vars:
+      DIR: .local-runtime/sweep-plan-test
+      PLAN: '{{.DIR}}/sweep-{{.CLOUD}}/plan.json'
+      SUB: '{{if hasKey . "SUB"}}{{.SUB}}{{else}}11111111-1111-1111-1111-111111111111{{end}}'
+      PROJ: '{{if hasKey . "PROJ"}}{{.PROJ}}{{else}}qcm-test-project{{end}}'
+      ALLOWED: '{{if hasKey . "ALLOWED"}}{{.ALLOWED}}{{else}}{{ternary .SUB .PROJ (eq .CLOUD "azure")}}{{end}}'
+      TOKEN: '{{if hasKey . "TOKEN"}}{{.TOKEN}}{{else}}tok-secret-123{{end}}'
+    cmds:
+      - rm -rf {{.DIR}} && mkdir -p {{.DIR}} && touch {{.DIR}}/args.txt {{.DIR}}/urls.txt
+      - printf '%b\n' {{.ANSWERS | default "" | shellQuote}} > {{.DIR}}/answers.txt
+      - '{{.X}} jq -n -r -L taskfiles --arg cloud {{.CLOUD}} -f taskfiles/testdata/sweep/answers-plan.jq >> {{.DIR}}/answers.txt'
+      - >-
+        rc=0; AZURE_ACCESS_TOKEN={{.TOKEN | shellQuote}} GOOGLE_OAUTH_ACCESS_TOKEN={{.TOKEN | shellQuote}}
+        task -t taskfiles/testdata/sweep/Taskfile.yml cloud:sweep:plan:{{.CLOUD}} X={{.X | shellQuote}} TOOLS={{.TOOLS}} REPO={{.ROOT_DIR | shellQuote}} CASE={{.DIR}}
+        SCOPE=dedicated {{if .SUB}}SUBSCRIPTION={{.SUB | shellQuote}}{{end}} {{if .PROJ}}PROJECT={{.PROJ | shellQuote}}{{end}} {{if .ALLOWED}}ALLOWED_ACCOUNTS={{.ALLOWED | shellQuote}}{{end}}
+        > {{.DIR}}/output.txt 2>&1 || rc=1;
+        fail() { cat {{.DIR}}/output.txt; echo 'test:sweep:plan, {{.CLOUD}}, {{.NAME}}:' "$*"; exit 1; };
+        [ "$rc" = 1 ] || fail 'the task ended without a stop; it should end with 2 when something needs a person';
+        grep -qF -- {{.WANT | shellQuote}} {{.DIR}}/output.txt || fail 'the output misses the reason';
+        {{if .NOPLAN}}[ ! -e {{.PLAN}} ] || fail 'there is a plan in spite of the error'{{else}}[ -s {{.PLAN}} ] || fail 'there is no plan'{{end}};
+        {{if .CALLED}}grep -qF -- {{.CALLED | shellQuote}} {{.DIR}}/urls.txt || fail 'curl did not get the URL'{{else}}:{{end}};
+        {{if .EVERY}}! grep -vF -- {{.EVERY | shellQuote}} {{.DIR}}/urls.txt || fail 'curl got a URL without {{.EVERY}}'{{else}}:{{end}};
+        [ -z {{.NOT_CALLED | default "" | shellQuote}} ] || ! grep -qF -- {{.NOT_CALLED | default "" | shellQuote}} {{.DIR}}/urls.txt || fail 'curl got a URL that it must not get';
+        {{if .NOT_STORED}}! grep -rqF -- {{.NOT_STORED | shellQuote}} {{.DIR}}/sweep-{{.CLOUD}} || fail 'a setting of a resource is on the disk'{{else}}:{{end}};
+        ! grep -qF -- {{.TOKEN | shellQuote}} {{.DIR}}/output.txt {{.DIR}}/args.txt {{.DIR}}/urls.txt || [ -z {{.TOKEN | shellQuote}} ] || fail 'the token is in the output or in the arguments of curl';
+        ! grep -qE -- '(^| )(-X|--request|-d|--data[a-z-]*|-F|--form|-T|--upload-file)( |$)' {{.DIR}}/args.txt || fail 'a request that is not a GET'
+
+  sweep:case:
+    internal: true
+    silent: true
+    vars:
+      DIR: .local-runtime/sweep-test
+      RC: '{{.RC | default "1"}}'
+      CHANGES: '{{.CHANGES | default "none"}}'
+    cmds:
+      - rm -rf {{.DIR}} && mkdir -p {{.DIR}} && touch {{.DIR}}/calls.txt
+      - printf '%b\n' {{.ANSWERS | default "" | shellQuote}} > {{.DIR}}/answers.txt
+      - '{{if not .EMPTY}}{{.X}} jq -n -r -L taskfiles -f taskfiles/testdata/sweep/answers.jq >> {{.DIR}}/answers.txt{{end}}'
+      - >-
+        rc=0; AWS_PROFILE=test AWS_ACCESS_KEY_ID={{if not .ONLY_PROFILE}}test{{end}} AWS_SECRET_ACCESS_KEY=test AWS_ENDPOINT_URL=http://localhost:1
+        task -t taskfiles/testdata/sweep/Taskfile.yml cloud:sweep:apply X={{.X | shellQuote}} TOOLS={{.TOOLS}} REPO={{.ROOT_DIR | shellQuote}} CASE={{.DIR}}
+        REGIONS=us-east-1 SCOPE=dedicated ALLOWED_ACCOUNTS=111122223333 SWEEP_APPLY=111122223333 {{.ARGS}}
+        > {{.DIR}}/output.txt 2>&1 || rc=1;
+        fail() { cat {{.DIR}}/output.txt; echo 'test:sweep:apply, {{.NAME}}:' "$*"; exit 1; };
+        [ "$rc" = {{.RC}} ] || fail "exit code $rc";
+        case $(ls -ld {{.DIR}}/run.*) in drwx------* | '') ;; *) fail 'others can read the directory' ;; esac;
+        grep -qF -- {{.WANT | default "" | shellQuote}} {{.DIR}}/output.txt || fail 'the output misses the reason';
+        sed -E 's/^(--region [^ ]* )+//' {{.DIR}}/calls.txt | grep -vE '^[a-z0-9]+ (get-|list-|describe-|wait )' > {{.DIR}}/changes.txt || true;
+        {{if eq .CHANGES "none"}}[ ! -s {{.DIR}}/changes.txt ] || fail "changing calls: $(cat {{.DIR}}/changes.txt)"
+        {{else if hasSuffix ".txt" .CHANGES}}diff {{.CHANGES}} {{.DIR}}/changes.txt || fail 'other changing calls'
+        {{else}}[ "$(tail -1 {{.DIR}}/changes.txt)" = '{{.CHANGES}}' ] || fail "last change: $(tail -1 {{.DIR}}/changes.txt)"{{end}}
+
+  test:entry-tags:
+    desc: 'On AWS the LoadBalancer Service of the entry carries the cost-allocation and run tags for its load balancer; a NodePort Service does not, and incomplete run tags fail'
+    deps: [tools:up]
+    vars:
+      RENDER: atmos helmfile template envoy-gateway -s customer1-aws-staging --skip-deps --selector name=entry
+      KEY: aws-load-balancer-additional-resource-tags
+      RUN: '{"qcm-run-id":"r-1","qcm-owner":"nightly","qcm-flow":"nightly","qcm-expires-at":1797329400}'
+      OUT: .local-runtime/entry-tags
+    cmds:
+      - for: [LoadBalancer, NodePort]
+        cmd: >-
+          docker exec -e TF_VAR_run_tags={{.RUN | shellQuote}} -w "{{.ROOT_DIR}}" {{.TOOLS}}
+          {{.RENDER}} --global-options='--state-values-set=entry.service.type={{.ITEM}},cost_tags.cost-center=1234'
+          > {{.OUT}}-{{.ITEM}}
+      - >-
+        for t in cost-center=1234 tenant= stage= environment= cloud=aws managed-by=qubership-cluster-management qcm-run-id=r-1 qcm-owner=nightly
+        qcm-flow=nightly qcm-expires-at=1797329400; do
+        grep -F {{.KEY}} {{.OUT}}-LoadBalancer | grep -qF "$t" || { echo "test:entry-tags: no $t on the load balancer"; exit 1; }; done
+      - '! grep -F {{.KEY}} {{.OUT}}-NodePort || { echo "test:entry-tags: a NodePort Service has no load balancer to tag"; exit 1; }'
+      - for:
+          - '{"qcm-run-id":"r-1","qcm-owner":"nightly","qcm-flow":"nightly"}'
+          - '{"qcm-expires-at":"1797329400"}'
+          - '{"qcm-run-id":"r-1","qcm-owner":"nightly","qcm-flow":"nightly","qcm-expires-at":"tomorrow"}'
+        cmd: >-
+          ! docker exec -e TF_VAR_run_tags={{.ITEM | shellQuote}} -w "{{.ROOT_DIR}}" {{.TOOLS}} {{.RENDER}}
+          --global-options='--state-values-set=entry.service.type=LoadBalancer' > {{.OUT}}-refused 2>&1
+          && grep -qF 'TF_VAR_run_tags must be a JSON object' {{.OUT}}-refused
+      - >-
+        ! docker exec -w "{{.ROOT_DIR}}" {{.TOOLS}} {{.RENDER}}
+        --global-options='--state-values-set=entry.service.type=LoadBalancer,cost_tags.qcm-owner=x' > {{.OUT}}-refused 2>&1
+        && grep -qF 'reserved for run_tags' {{.OUT}}-refused
+      # A "=" or "," in a value would become another tag in the annotation.
+      - >-
+        ! docker exec -w "{{.ROOT_DIR}}" {{.TOOLS}} {{.RENDER}}
+        --global-options='--state-values-set=entry.service.type=LoadBalancer,cost_tags.owner=a=b' > {{.OUT}}-refused 2>&1
+        && grep -qF 'only lowercase letters, digits' {{.OUT}}-refused
 
   # --- Vendored CRDs of envoy-gateway --------------------------------------------------------------------------
 

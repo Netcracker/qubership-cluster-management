@@ -20,6 +20,8 @@ mock_provider "azurerm" {
 }
 
 variables {
+  run_tags = {} # whatever TF_VAR_run_tags holds in this shell
+
   environment         = "t-s"
   region              = "northeurope"
   name                = "nodes"
@@ -480,4 +482,18 @@ run "ipv6_private_ip" {
     vms = { cp-1 = { instance_type = "Standard_D4s_v5", subnet = "a", private_ip = "fd00::5" } }
   }
   expect_failures = [var.vms]
+}
+
+# Azure has no default tags in the provider: each resource sets them.
+run "run_tags_reach_the_resources" {
+  command = plan
+  variables {
+    run_tags = { qcm-run-id = "r-1", qcm-owner = "nightly", qcm-flow = "nightly", qcm-expires-at = "1797329400" }
+  }
+  assert {
+    condition = alltrue([for r in concat(values(azurerm_linux_virtual_machine.vm), values(azurerm_network_interface.vm)) :
+      r.tags["qcm-run-id"] == "r-1" && r.tags["qcm-expires-at"] == "1797329400"
+    ])
+    error_message = "VMs and network interfaces must carry the run tags"
+  }
 }

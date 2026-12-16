@@ -37,6 +37,10 @@ Service.
   controller is not installed, and the Service is `entry-istio`.
 - The catalog also sets the `route` var of `argocd`, `kiali`, `minio`, `headlamp` and `traefik`: each of them installs
   an `<app>-route` release from `charts/route` when this catalog is imported.
+- On AWS a Service of type `LoadBalancer` gets the annotation
+  `service.beta.kubernetes.io/aws-load-balancer-additional-resource-tags` with the cost-allocation tags, `cost_tags` of
+  this component and the run tags ([Cost-allocation tags](../../../docs/deployment.md#cost-allocation-tags)). Tags that
+  a stack sets in `entry.service.annotations` stay in front of them.
 - Install it before istio and the applications, and remove it after them: the routes need the CRDs, and istiod finds
   them at start.
 

@@ -51,6 +51,7 @@ No modules.
 | ---- | ---- |
 | [azurerm_backup_policy_vm.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/backup_policy_vm) | resource |
 | [azurerm_recovery_services_vault.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/recovery_services_vault) | resource |
+| [terraform_data.run](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 
 ## Inputs
 
@@ -62,6 +63,7 @@ No modules.
 | <a name="input_cloud"></a> [cloud](#input\_cloud) | Cloud identifier, passed by Atmos from the stack context | `string` | `null` | no |
 | <a name="input_cost_tags"></a> [cost\_tags](#input\_cost\_tags) | Extra cost-allocation tags, for example `{ cost-center = "cc-1234", owner = "team-x" }`; the mandatory tags (`tenant`, `stage`, `environment`, `cloud`, `managed-by`) win over keys of the same name | `map(string)` | `{}` | no |
 | <a name="input_policies"></a> [policies](#input\_policies) | VM backup policies (policy type V2) by name. `frequency` is `Daily` or `Weekly` (then `weekdays`); retention counts are days, weeks and months of recovery points. A VM group joins a policy through the `backup_policy` var of `azure/vms` | <pre>map(object({<br/>    frequency                      = optional(string, "Daily")<br/>    time                           = optional(string, "03:00")<br/>    weekdays                       = optional(list(string), [])<br/>    instant_restore_retention_days = optional(number, 7)<br/>    retention_daily_count          = optional(number)<br/>    retention_weekly = optional(object({<br/>      count    = number<br/>      weekdays = list(string)<br/>    }))<br/>    retention_monthly = optional(object({<br/>      count    = number<br/>      weekdays = list(string)<br/>      weeks    = list(string)<br/>    }))<br/>  }))</pre> | `{}` | no |
+| <a name="input_run_tags"></a> [run\_tags](#input\_run\_tags) | Tags of a temporary environment, all four or none: `qcm-run-id`, `qcm-owner`, `qcm-flow` (`nightly` or `dev`) and `qcm-expires-at` (UTC epoch seconds). Passed as `TF_VAR_run_tags`, never set in a stack file; other values are refused until the environment is destroyed | `map(string)` | `{}` | no |
 | <a name="input_stage"></a> [stage](#input\_stage) | Stage name, passed by Atmos from the stack context | `string` | `null` | no |
 | <a name="input_storage_mode_type"></a> [storage\_mode\_type](#input\_storage\_mode\_type) | Redundancy of the vault storage: `GeoRedundant`, `ZoneRedundant` or `LocallyRedundant` | `string` | `"GeoRedundant"` | no |
 | <a name="input_tenant"></a> [tenant](#input\_tenant) | Customer identifier, passed by Atmos from the stack context | `string` | `null` | no |

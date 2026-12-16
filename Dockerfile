@@ -43,7 +43,7 @@ ARG TASK_SHA256_AMD64=a54a408f6861ff921f6e87774180db31bacd8c1e7c944ca696db9fea49
 ARG TASK_SHA256_ARM64=e3ad19101493a0112e1f22ae8ccc54bf03e533b1076a0ca1e6c782a09ad2e588
 # AWS CLI service models to keep (local/lab.sh needs ec2, eks, iam, sts; the rest are for operators).
 # Empty keeps all of them.
-ARG AWSCLI_SERVICES="ec2 eks iam sts s3 secretsmanager ssm kms sso sso-oidc signin ecr elbv2 route53 dynamodb cloudformation logs"
+ARG AWSCLI_SERVICES="ec2 eks iam sts s3 secretsmanager ssm kms sso sso-oidc signin ecr elbv2 route53 dynamodb cloudformation logs resourcegroupstaggingapi"
 # Go binaries are not packed: a packed binary unpacks itself into private memory at every start, which costs about
 # 2 s and 300 MB per atmos call.
 

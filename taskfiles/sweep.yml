@@ -1,0 +1,438 @@
+# Tasks for temporary environments in a cloud account, included by Taskfile.yml as `cloud`.
+# The rules are in taskfiles/sweep.jq (cases: `task test:sweep`), the resource types in taskfiles/sweep-aws.json,
+# sweep-azure.json and sweep-gcp.json.
+version: '3'
+
+vars:
+  # AWS_CLI, CURL, AZURE_API, GCP_COMPUTE_API, GCP_CONTAINER_API, SWEEP_DIR, APPLY_DIR and WAIT_SECONDS are set where
+  # this file is included, so that neither the environment nor the command line can replace them: Taskfile.yml, and
+  # for the test taskfiles/testdata/sweep/Taskfile.yml.
+  # The credentials come from the environment of the caller; the stacks and labs do not get them (TOOLS_ENV).
+  AWS: >-
+    docker exec{{range splitList " " "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_ENDPOINT_URL HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy"}} -e {{.}}{{end}} {{.TOOLS}} {{.AWS_CLI}} --output json
+
+tasks:
+  sweep:plan:
+    desc: 'Report expired temporary environments of an AWS account (run tags); reads only. REGIONS, SCOPE=shared|dedicated, ALLOWED_ACCOUNTS, MAX_RUNS, MAX_RESOURCES'
+    silent: true
+    deps: [':tools:up']
+    cmds:
+      - task: sweep:make
+        vars: { SWEEP_DIR: '{{.SWEEP_DIR}}' }
+      - >-
+        {{.X}} jq -e -L taskfiles 'include "sweep"; plan_needs_a_person(false) | not' {{.SWEEP_DIR}}/plan.json >/dev/null
+        || { echo "cloud:sweep:plan: something above needs a person; nothing was deleted. Plan: {{.SWEEP_DIR}}/plan.json"; exit 2; }
+
+  # The rules are the ones of sweep:plan; this task adds no way around them. It takes no plan from outside: it scans,
+  # prints its plan and deletes only what that plan lists. The first failure or difference stops everything.
+  sweep:apply:
+    desc: 'Delete expired temporary environments of a dedicated AWS account. It ends after the plan unless SWEEP_APPLY is the id of the account. Variables as for sweep:plan'
+    silent: true
+    deps: [':tools:up']
+    set: [errexit, nounset, pipefail]
+    vars:
+      # A directory of its own, so that no other run can replace the plan.
+      SWEEP_DIR: { sh: 'mkdir -p .local-runtime && mktemp -d {{.APPLY_DIR}}.XXXXXX' }
+      SWEEP_APPLY: '{{.SWEEP_APPLY}}'
+    preconditions:
+      - sh: case {{.SWEEP_APPLY | shellQuote}} in *[!0-9]*) exit 1 ;; esac
+        msg: SWEEP_APPLY must be the id of the account in which to delete, or empty
+    cmds:
+      - task: sweep:make
+        vars: { SWEEP_DIR: '{{.SWEEP_DIR}}' }
+      - defer: >-
+          if [ -e {{.SWEEP_DIR}}/done ]; then {{.X}} jq -r -L taskfiles --rawfile done {{.SWEEP_DIR}}/done
+          'include "sweep"; not_deleted($done | split("\n"))' {{.SWEEP_DIR}}/plan.json; fi
+      - |
+        [ -n {{.SWEEP_APPLY | shellQuote}} ] || exit 0
+        stop() { echo "cloud:sweep:apply: $*; nothing more is deleted" >&2; exit 1; }
+        account=$({{.X}} jq -r .account {{.SWEEP_DIR}}/account.json)
+        [ "$account" = {{.SWEEP_APPLY | shellQuote}} ] || stop "SWEEP_APPLY is not the account of the credentials, $account"
+        aws() { {{.AWS}} --region "$region" "$@"; }
+
+        # The tags that the resource has now, [] when an EC2 resource is gone: volumes and nodes go with their parent.
+        described() { aws ec2 "describe-$1" --filters "Name=$2,Values=$name" --query "$3[].{tags: Tags}"; }
+        current() {
+          case $type in
+            aws_eks_node_group | aws_eks_cluster) aws eks list-tags-for-resource --resource-arn "$id" --query '[{tags: tags}]' ;;
+            aws_instance) aws ec2 describe-instances --filters "Name=instance-id,Values=$name" \
+              Name=instance-state-name,Values=pending,running,shutting-down,stopping,stopped --query 'Reservations[].Instances[].{tags: Tags}' ;;
+            aws_lb | aws_lb_target_group) aws elbv2 describe-tags --resource-arns "$id" --query 'TagDescriptions[].{tags: Tags}' ;;
+            aws_ebs_volume) described volumes volume-id Volumes ;;
+            aws_vpc_endpoint) described vpc-endpoints vpc-endpoint-id VpcEndpoints ;;
+            aws_security_group) described security-groups group-id SecurityGroups ;;
+            aws_subnet) described subnets subnet-id Subnets ;;
+            aws_route_table) described route-tables route-table-id RouteTables ;;
+            aws_internet_gateway) described internet-gateways internet-gateway-id InternetGateways ;;
+            aws_vpc) described vpcs vpc-id Vpcs ;;
+            aws_launch_template) aws ec2 describe-launch-templates --query "LaunchTemplates[?LaunchTemplateId=='$name'].{tags: Tags}" ;;
+            aws_key_pair) described key-pairs key-pair-id KeyPairs ;;
+            aws_iam_role) aws iam list-role-tags --role-name "$name" --query '[{tags: Tags}]' ;;
+            aws_iam_openid_connect_provider) aws iam list-open-id-connect-provider-tags --open-id-connect-provider-arn "$id" --query '[{tags: Tags}]' ;;
+            aws_kms_key) aws kms list-resource-tags --key-id "$id" --query '[{tags: Tags[].{Key: TagKey, Value: TagValue}}]' ;;
+            *) stop "there is no way to delete a $type" ;;
+          esac
+        }
+        # Sets state to same or gone; a resource that is no longer the one of the plan stops the task.
+        check() {
+          [ ! -e {{.SWEEP_DIR}}/stop ] || stop "{{.SWEEP_DIR}}/stop exists"
+          now=$(current)
+          state=$({{.X}} jq -r -L taskfiles --arg id "$id" --argjson now "$now" 'include "sweep"; state_now($id; $now)' {{.SWEEP_DIR}}/plan.json)
+          case $state in same | gone) ;; *) stop "$id changed after the plan: $state" ;; esac
+        }
+        delete() {
+          case $type in
+            aws_eks_node_group) path=${id#*nodegroup/}; cluster=${path%%/*}; path=${path#*/}
+              aws eks delete-nodegroup --cluster-name "$cluster" --nodegroup-name "${path%%/*}" ;;
+            aws_eks_cluster) aws eks delete-cluster --name "$name" ;;
+            aws_instance) aws ec2 terminate-instances --instance-ids "$name" ;;
+            aws_lb) aws elbv2 delete-load-balancer --load-balancer-arn "$id" ;;
+            aws_lb_target_group) aws elbv2 delete-target-group --target-group-arn "$id" ;;
+            aws_ebs_volume) aws ec2 delete-volume --volume-id "$name" ;;
+            # This call reports a refusal in its answer, not as a failure.
+            aws_vpc_endpoint) refused=$(aws ec2 delete-vpc-endpoints --vpc-endpoint-ids "$name" --query 'not_null(Unsuccessful, `[]`)[].Error.Message' --output text)
+              [ -z "$refused" ] || stop "$id: $refused" ;;
+            aws_security_group) aws ec2 delete-security-group --group-id "$name" ;;
+            aws_subnet) aws ec2 delete-subnet --subnet-id "$name" ;;
+            aws_route_table) aws ec2 delete-route-table --route-table-id "$name" ;;
+            aws_internet_gateway)
+              vpcs=$(aws ec2 describe-internet-gateways --internet-gateway-ids "$name" --query 'InternetGateways[].Attachments[].VpcId' --output text)
+              for vpc in $vpcs; do
+                case "$rows " in *:vpc/"$vpc"[!0-9a-z]*) ;; *) stop "$name is attached to $vpc, which is not in the plan" ;; esac
+                aws ec2 detach-internet-gateway --internet-gateway-id "$name" --vpc-id "$vpc"
+              done
+              aws ec2 delete-internet-gateway --internet-gateway-id "$name" ;;
+            aws_vpc) aws ec2 delete-vpc --vpc-id "$name" ;;
+            aws_launch_template) aws ec2 delete-launch-template --launch-template-id "$name" ;;
+            aws_key_pair) aws ec2 delete-key-pair --key-pair-id "$name" ;;
+            aws_iam_role)
+              policies=$(aws iam list-attached-role-policies --role-name "$name" --query 'AttachedPolicies[].PolicyArn' --output text)
+              for policy in $policies; do aws iam detach-role-policy --role-name "$name" --policy-arn "$policy"; done
+              policies=$(aws iam list-role-policies --role-name "$name" --query 'PolicyNames[]' --output text)
+              for policy in $policies; do aws iam delete-role-policy --role-name "$name" --policy-name "$policy"; done
+              aws iam delete-role --role-name "$name" ;;
+            aws_iam_openid_connect_provider) aws iam delete-open-id-connect-provider --open-id-connect-provider-arn "$id" ;;
+            # The clusters of the run are gone by now, so whoever uses the key came after the scan. The longest window
+            # that AWS has, so that the deletion can be undone.
+            aws_kms_key)
+              clusters=$(aws eks list-clusters --query 'clusters[]' --output text)
+              for cluster in $clusters; do
+                keys=$(aws eks describe-cluster --name "$cluster" --query 'not_null(cluster.encryptionConfig, `[]`)[].provider.keyArn' --output text)
+                for key in $keys; do
+                  case $key in "$id") ;; *:key/*) continue ;; esac # an alias does not say which key it is
+                  stop "cluster $cluster encrypts with $key; $id stays"
+                done
+              done
+              aliases=$(aws kms list-aliases --key-id "$id" --query 'Aliases[].AliasName' --output text)
+              for alias in $aliases; do aws kms delete-alias --alias-name "$alias"; done
+              aws kms schedule-key-deletion --key-id "$id" --pending-window-in-days 30 ;;
+            *) stop "there is no way to delete a $type" ;;
+          esac
+        }
+        # Security groups name each other in their rules, so the rules of all of them go first.
+        revoke_rules() {
+          for direction in ingress egress; do
+            rules=$(aws ec2 describe-security-group-rules --filters "Name=group-id,Values=$name" --output text \
+              --query "SecurityGroupRules[?IsEgress==\`$([ $direction = egress ] && echo true || echo false)\`].SecurityGroupRuleId")
+            [ -z "$rules" ] || aws ec2 "revoke-security-group-$direction" --group-id "$name" --security-group-rule-ids $rules
+          done
+        }
+        interfaces() {
+          aws ec2 describe-network-interfaces --filters "Name=$1,Values=${names// /,}" --query 'NetworkInterfaces[].NetworkInterfaceId' --output text
+        }
+        endpoints() {
+          aws ec2 describe-vpc-endpoints --filters "Name=vpc-endpoint-id,Values=${names// /,}" --output text \
+            --query "VpcEndpoints[?State!='deleted'].VpcEndpointId"
+        }
+        # AWS removes the network interfaces of load balancers, endpoints and clusters with a delay.
+        until_none() {
+          for ((i = 0; i < 40; i++)); do
+            left=$("$@")
+            [ -n "$left" ] || return 0
+            sleep {{.WAIT_SECONDS}}
+          done
+          stop "these stay and are not in the plan to delete, or take too long:" $left
+        }
+
+        # Looks at every resource of the run before the first one goes. In a subshell: the loop below uses the same names.
+        check_all() (
+          while IFS='|' read -r owner type region ids; do
+            [ "$owner" = "$run" ] || continue
+            for id in $ids; do name=${id##*/}; check; done
+          done <<< "$rows"
+        )
+
+        rows=$({{.X}} jq -r -L taskfiles 'include "sweep"; delete_rows' {{.SWEEP_DIR}}/plan.json)
+        [ -n "$rows" ] || exit 0
+        region=$({{.X}} jq -r '.regions[0]' {{.SWEEP_DIR}}/plan.json)
+        caller=$(aws sts get-caller-identity --query '{account: Account, arn: Arn}')
+        [ "$caller" = "$(cat {{.SWEEP_DIR}}/account.json)" ] || stop "the credentials are not the ones of the plan"
+        : > {{.SWEEP_DIR}}/done
+        echo "To stop before the next deletion: touch {{.SWEEP_DIR}}/stop"
+        checked=
+        while IFS='|' read -r run type region ids; do
+          [ "$run" = "$checked" ] || check_all
+          checked=$run
+          names=
+          echo "$run: deleting $type in $region"
+          for id in $ids; do
+            names="$names ${id##*/}"
+            echo "  $id"
+          done
+          names=${names# }
+          case $type in
+            aws_security_group)
+              until_none interfaces group-id
+              for id in $ids; do
+                name=${id##*/}
+                check
+                [ "$state" = gone ] || revoke_rules >/dev/null
+              done ;;
+            aws_subnet) until_none interfaces subnet-id ;;
+          esac
+          deleted=
+          for id in $ids; do
+            name=${id##*/}
+            check
+            if [ "$state" = same ]; then
+              delete >/dev/null
+              deleted="$deleted $name"
+            fi
+            case $type in
+              aws_eks_node_group | aws_instance | aws_vpc_endpoint) continue ;; # waited for together
+              aws_eks_cluster) aws eks wait cluster-deleted --name "$name" ;;
+              aws_lb) aws elbv2 wait load-balancers-deleted --load-balancer-arns "$id" ;;
+            esac
+            echo "$id" >> {{.SWEEP_DIR}}/done
+          done
+          case $type in
+            aws_eks_node_group)
+              for id in $ids; do
+                path=${id#*nodegroup/}; cluster=${path%%/*}; path=${path#*/}
+                aws eks wait nodegroup-deleted --cluster-name "$cluster" --nodegroup-name "${path%%/*}"
+              done ;;
+            aws_instance) [ -z "$deleted" ] || aws ec2 wait instance-terminated --instance-ids $deleted ;;
+            aws_vpc_endpoint) until_none endpoints ;;
+            *) continue ;;
+          esac
+          for id in $ids; do echo "$id" >> {{.SWEEP_DIR}}/done; done
+        done <<< "$rows"
+      - >-
+        {{.X}} jq -e -L taskfiles 'include "sweep"; plan_needs_a_person({{if .SWEEP_APPLY}}true{{else}}false{{end}}) | not' {{.SWEEP_DIR}}/plan.json >/dev/null
+        || { echo "cloud:sweep:apply: {{if .SWEEP_APPLY}}something above needs a person{{else}}nothing was deleted, that needs SWEEP_APPLY=<account id>{{end}}. Plan: {{.SWEEP_DIR}}/plan.json"; exit 2; }
+
+  # Scans the account, writes plan.json to SWEEP_DIR and prints it.
+  sweep:make:
+    internal: true
+    silent: true
+    set: [errexit, nounset, pipefail]
+    vars:
+      REGIONS: '{{.REGIONS | default .AWS_REGION | default .AWS_DEFAULT_REGION | default "" | trim}}'
+      SCOPE: '{{.SCOPE | default "shared"}}'
+      ALLOWED_ACCOUNTS: '{{.ALLOWED_ACCOUNTS}}'
+      MAX_RUNS: '{{.MAX_RUNS | default "3"}}'
+      MAX_RESOURCES: '{{.MAX_RESOURCES | default "40"}}'
+      # STS and IAM are global, but the CLI wants a region.
+      AWS: '{{.AWS}} --region {{.REGIONS | splitList " " | first}}'
+    preconditions:
+      - sh: case {{.REGIONS | shellQuote}} in '' | *[!a-z0-9\ -]*) exit 1 ;; esac
+        msg: Set REGIONS (or AWS_REGION) to every region in which temporary environments run, separated by spaces
+      # The profiles of the caller are not in the tools container; the AWS CLI would take the ones it finds there.
+      - sh: '[ -z "${AWS_PROFILE:-}" ] || [ -n "${AWS_ACCESS_KEY_ID:-}" ]'
+        msg: AWS_PROFILE is not used here, set AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN
+    cmds:
+      # No plan of an earlier run stays when this one fails. Every call must succeed: a missing part would look clean.
+      # The directory lists every IAM user and role, so only its owner may read it.
+      - rm -rf '{{.SWEEP_DIR}}' && mkdir -p -m 700 '{{.SWEEP_DIR}}'
+      - '{{.AWS}} sts get-caller-identity --query ''{account: Account, arn: Arn}'' > {{.SWEEP_DIR}}/account.json'
+      - >-
+        {{.AWS}} iam get-account-authorization-details --filter User Role
+        --query '[UserDetailList, RoleDetailList][].{arn: Arn, created: CreateDate, tags: Tags}' > {{.SWEEP_DIR}}/iam-users-roles.json
+      - |
+        providers=$({{.AWS}} iam list-open-id-connect-providers --query 'OpenIDConnectProviderList[].Arn' --output text)
+        for arn in $providers; do
+          {{.AWS}} iam get-open-id-connect-provider --open-id-connect-provider-arn "$arn" \
+            --query '[{created: CreateDate, tags: Tags}]' > {{.SWEEP_DIR}}/provider.json
+          {{.X}} jq --arg arn "$arn" 'map(. + {arn: $arn})' {{.SWEEP_DIR}}/provider.json > {{.SWEEP_DIR}}/iam-oidc-"${arn//[:\/]/_}".json
+        done
+      - for: { var: REGIONS }
+        task: sweep:scan
+        vars: { REGION: '{{.ITEM}}', SWEEP_DIR: '{{.SWEEP_DIR}}' }
+      # A run that also has resources in a region that is not listed must stay whole: look for the run ids there.
+      - |
+        regions=$({{.AWS}} ec2 describe-regions --query 'Regions[].RegionName' --output text)
+        for region in {{.REGIONS}}; do
+          case " $regions " in *[[:space:]]"$region"[[:space:]]*) ;; *) echo "cloud:sweep: AWS does not list $region among the enabled regions" >&2; exit 1 ;; esac
+        done
+        echo '[]' | tee {{.SWEEP_DIR}}/other-tagged-none.json > {{.SWEEP_DIR}}/other-ec2-none.json
+        for region in $regions; do
+          case ' {{.REGIONS}} ' in *" $region "*) continue ;; esac
+          {{.AWS}} --region "$region" resourcegroupstaggingapi get-resources --tag-filters Key=qcm-run-id \
+            --query ResourceTagMappingList > {{.SWEEP_DIR}}/other-tagged-"$region".json
+          {{.AWS}} --region "$region" ec2 describe-tags --filters Name=key,Values=qcm-run-id \
+            --query "[{region: \`\"$region\"\`, tags: Tags}]" > {{.SWEEP_DIR}}/other-ec2-"$region".json
+        done
+      - >-
+        {{.X}} bash -c 'jq -n -L taskfiles --slurpfile table taskfiles/sweep-aws.json --slurpfile account {{.SWEEP_DIR}}/account.json
+        --slurpfile iam <(cat {{.SWEEP_DIR}}/iam-*.json) --slurpfile tagged <(cat {{.SWEEP_DIR}}/tagged-*.json)
+        --slurpfile ec2 <(cat {{.SWEEP_DIR}}/ec2-*.json) --slurpfile facts <(cat {{.SWEEP_DIR}}/facts-*.json)
+        --slurpfile other_tagged <(cat {{.SWEEP_DIR}}/other-tagged-*.json) --slurpfile other_ec2 <(cat {{.SWEEP_DIR}}/other-ec2-*.json)
+        --arg regions "$1" --arg scope "$2" --arg accounts "$3" --arg max_runs "$4" --arg max_resources "$5"
+        "include \"sweep\"; options(\$scope; \$accounts; \$max_runs; \$max_resources; \$account[0].account; now) as \$o
+        | aws_items(\$table[0]; \$account[0]; \$tagged | add; \$ec2 | add; \$iam | add; \$facts | add)
+        | sweep_plan(\$table[0]; \$o; runs_elsewhere(\$other_tagged | add; \$other_ec2 | add)) + {regions: [\$regions | splits(\" +\")]}"'
+        -- {{.REGIONS | shellQuote}} {{.SCOPE | shellQuote}} {{.ALLOWED_ACCOUNTS | shellQuote}} {{.MAX_RUNS | shellQuote}} {{.MAX_RESOURCES | shellQuote}} > {{.SWEEP_DIR}}/plan.json.tmp
+      - mv {{.SWEEP_DIR}}/plan.json.tmp {{.SWEEP_DIR}}/plan.json
+      - '{{.X}} jq -r -L taskfiles ''include "sweep"; plan_summary'' {{.SWEEP_DIR}}/plan.json'
+
+  sweep:scan:
+    internal: true
+    silent: true
+    set: [errexit, nounset, pipefail]
+    vars:
+      OUT: '{{.SWEEP_DIR}}/facts-{{.REGION}}'
+      AWS: '{{.AWS}} --region {{.REGION}}'
+    cmds:
+      - '{{.AWS}} resourcegroupstaggingapi get-resources --query ResourceTagMappingList > {{.SWEEP_DIR}}/tagged-{{.REGION}}.json'
+      # EC2 knows its own tags best: the tagging API lists deleted resources for some time.
+      - '{{.AWS}} ec2 describe-tags --query ''[{region: `"{{.REGION}}"`, tags: Tags}]'' > {{.SWEEP_DIR}}/ec2-{{.REGION}}.json'
+      - '{{.AWS}} ec2 describe-instances --query ''Reservations[].Instances[].{key: InstanceId, state: State.Name}'' > {{.OUT}}-instances.json'
+      - '{{.AWS}} ec2 describe-volumes --query ''Volumes[].{key: VolumeId, created: CreateTime}'' > {{.OUT}}-volumes.json'
+      - '{{.AWS}} elbv2 describe-load-balancers --query ''LoadBalancers[].{key: LoadBalancerArn, created: CreatedTime}'' > {{.OUT}}-balancers.json'
+      - '{{.AWS}} elbv2 describe-target-groups --query ''TargetGroups[].{key: TargetGroupArn}'' > {{.OUT}}-target-groups.json'
+      - |
+        clusters=$({{.AWS}} eks list-clusters --query 'clusters[]' --output text)
+        for name in $clusters; do
+          {{.AWS}} eks describe-cluster --name "$name" --query '[cluster.{key: arn, created: createdAt, encrypts: encryptionConfig[].provider.keyArn}]' > {{.OUT}}-cluster-"$name".json
+          groups=$({{.AWS}} eks list-nodegroups --cluster-name "$name" --query 'nodegroups[]' --output text)
+          for group in $groups; do
+            {{.AWS}} eks describe-nodegroup --cluster-name "$name" --nodegroup-name "$group" \
+              --query '[nodegroup.{key: nodegroupArn, created: createdAt}]' > {{.OUT}}-nodes-"$name.$group".json
+          done
+        done
+      # Only the keys with tags that matter: the keys of AWS itself may refuse the call.
+      - '{{.AWS}} kms list-keys --query ''Keys[].KeyArn'' > {{.SWEEP_DIR}}/keys-{{.REGION}}.json'
+      - |
+        keys=$({{.X}} jq -r --slurpfile tagged {{.SWEEP_DIR}}/tagged-{{.REGION}}.json \
+          '.[] | select(IN($tagged[0][] | select(.Tags != []) | .ResourceARN))' {{.SWEEP_DIR}}/keys-{{.REGION}}.json)
+        for arn in $keys; do
+          {{.AWS}} kms describe-key --key-id "$arn" \
+            --query '[KeyMetadata.{key: Arn, created: CreationDate, state: KeyState}]' > {{.OUT}}-key-"${arn//[:\/]/_}".json
+        done
+
+  # Azure and GCP: the plan only, no task deletes there. The lists are read with HTTP GET by curl in the tools container.
+  # The token stays in the environment of the caller and reaches curl as its input, never as an argument.
+  sweep:plan:azure:
+    desc: 'Report expired temporary environments (resource groups with run tags) of an Azure subscription; reads only, the token is AZURE_ACCESS_TOKEN. SUBSCRIPTION, SCOPE=shared|dedicated, ALLOWED_ACCOUNTS, MAX_RUNS, MAX_RESOURCES'
+    silent: true
+    deps: [':tools:up']
+    set: [errexit, nounset, pipefail]
+    vars:
+      SUBSCRIPTION: '{{.SUBSCRIPTION | default ""}}'
+      SWEEP_DIR: '{{.SWEEP_DIR}}-azure'
+      URL: '{{.AZURE_API}}/subscriptions/{{.SUBSCRIPTION}}'
+      # These lists cannot be asked for single fields; settings of a resource are not written to the disk.
+      KEEP: '.value[]? |= {id, type, location, tags, managedBy, createdTime, properties: {provisioningState: .properties.provisioningState?}}'
+    preconditions:
+      - sh: case {{.SUBSCRIPTION | shellQuote}} in *[!0-9a-f-]*) exit 1 ;; ????????-????-????-????-????????????) ;; *) exit 1 ;; esac
+        msg: Set SUBSCRIPTION to the id of the subscription, a GUID in lower case
+      - sh: test -n "${AZURE_ACCESS_TOKEN:-}"
+        msg: Set AZURE_ACCESS_TOKEN to an access token of the subscription
+    cmds:
+      - rm -rf '{{.SWEEP_DIR}}' && mkdir -p -m 700 '{{.SWEEP_DIR}}'
+      - task: sweep:get
+        vars: { URL: '{{.URL}}/resourcegroups?api-version=2021-04-01', OUT: '{{.SWEEP_DIR}}/groups', CHECK: azure_page_problem, NEXT: next_link, KEEP: '{{.KEEP}}', TOKEN: AZURE_ACCESS_TOKEN }
+      - task: sweep:get
+        vars: { URL: '{{.URL}}/resources?$expand=createdTime&api-version=2021-04-01', OUT: '{{.SWEEP_DIR}}/resources', CHECK: azure_page_problem, NEXT: next_link, KEEP: '{{.KEEP}}', TOKEN: AZURE_ACCESS_TOKEN }
+      - task: sweep:get
+        vars: { URL: '{{.URL}}/providers/Microsoft.Authorization/locks?api-version=2016-09-01', OUT: '{{.SWEEP_DIR}}/locks', CHECK: azure_page_problem, NEXT: next_link, KEEP: '{{.KEEP}}', TOKEN: AZURE_ACCESS_TOKEN }
+      - >-
+        {{.X}} bash -c 'jq -n -L taskfiles --slurpfile table taskfiles/sweep-azure.json
+        --slurpfile groups <(cat {{.SWEEP_DIR}}/groups-*.json) --slurpfile resources <(cat {{.SWEEP_DIR}}/resources-*.json)
+        --slurpfile locks <(cat {{.SWEEP_DIR}}/locks-*.json)
+        "include \"sweep\"; azure_items(\$table[0]; \$groups; \$resources; \$locks)"' > {{.SWEEP_DIR}}/items.json
+      - task: sweep:rank
+        vars: { CLOUD: azure, ACCOUNT: '{{.SUBSCRIPTION}}', SWEEP_DIR: '{{.SWEEP_DIR}}' }
+
+  sweep:plan:gcp:
+    desc: 'Report expired temporary environments (labels) of a GCP project; reads only, the token is GOOGLE_OAUTH_ACCESS_TOKEN. PROJECT, SCOPE=shared|dedicated, ALLOWED_ACCOUNTS, MAX_RUNS, MAX_RESOURCES'
+    silent: true
+    deps: [':tools:up']
+    set: [errexit, nounset, pipefail]
+    vars:
+      PROJECT: '{{.PROJECT | default ""}}'
+      SWEEP_DIR: '{{.SWEEP_DIR}}-gcp'
+      URL: '{{.GCP_COMPUTE_API}}/projects/{{.PROJECT}}/aggregated'
+    preconditions:
+      - sh: case {{.PROJECT | shellQuote}} in *[!a-z0-9-]* | [!a-z]* | *-) exit 1 ;; esac; p={{.PROJECT | shellQuote}}; [ ${#p} -ge 6 ] && [ ${#p} -le 30 ]
+        msg: Set PROJECT to the id of the project, 6 to 30 lower-case letters, digits and hyphens
+      - sh: test -n "${GOOGLE_OAUTH_ACCESS_TOKEN:-}"
+        msg: Set GOOGLE_OAUTH_ACCESS_TOKEN to an access token of the project
+    cmds:
+      - rm -rf '{{.SWEEP_DIR}}' && mkdir -p -m 700 '{{.SWEEP_DIR}}'
+      # `fields`: the settings of a VM or a cluster can hold secrets (startup scripts, certificates), so nothing that the
+      # report does not need is fetched. What says that an answer is not complete must be in the list.
+      - for: [instances, disks, addresses, forwardingRules]
+        task: sweep:get
+        vars: { URL: '{{.URL}}/{{.ITEM}}?fields=items/*/{{.ITEM}}(selfLink,labels,creationTimestamp{{get (dict "instances" ",deletionProtection" "disks" ",status") .ITEM}}),items/*/warning/code,warning/code,unreachables,nextPageToken', OUT: '{{.SWEEP_DIR}}/{{.ITEM}}', CHECK: compute_page_problem, NEXT: 'next_token($url)', TOKEN: GOOGLE_OAUTH_ACCESS_TOKEN }
+      - task: sweep:get
+        vars: { URL: '{{.GCP_CONTAINER_API}}/projects/{{.PROJECT}}/locations/-/clusters?fields=clusters(selfLink,location,resourceLabels,createTime,status),missingZones', OUT: '{{.SWEEP_DIR}}/clusters', CHECK: container_page_problem, NEXT: no_next, TOKEN: GOOGLE_OAUTH_ACCESS_TOKEN }
+      - >-
+        {{.X}} bash -c 'jq -n -L taskfiles --slurpfile table taskfiles/sweep-gcp.json
+        --slurpfile instances <(cat {{.SWEEP_DIR}}/instances-*.json) --slurpfile disks <(cat {{.SWEEP_DIR}}/disks-*.json)
+        --slurpfile addresses <(cat {{.SWEEP_DIR}}/addresses-*.json) --slurpfile rules <(cat {{.SWEEP_DIR}}/forwardingRules-*.json)
+        --slurpfile clusters <(cat {{.SWEEP_DIR}}/clusters-*.json)
+        "include \"sweep\"; gcp_items(\$table[0]; \$instances; \$disks; \$addresses; \$rules; \$clusters)"' > {{.SWEEP_DIR}}/items.json
+      - task: sweep:rank
+        vars: { CLOUD: gcp, ACCOUNT: '{{.PROJECT}}', SWEEP_DIR: '{{.SWEEP_DIR}}' }
+
+  # Reads a list to its end into OUT-1.json, OUT-2.json and so on. CHECK and NEXT are functions of taskfiles/sweep.jq: what is
+  # wrong with a page, and the URL of the next one. The next URL must be on the host of the first, else the token would
+  # go elsewhere. KEEP is a jq filter for the page before it is written. Any failure stops: a missing part would look clean.
+  sweep:get:
+    internal: true
+    silent: true
+    set: [errexit, nounset, pipefail]
+    cmds:
+      - |
+        first={{.URL | shellQuote}}; url=$first; n=0
+        stop() { echo "cloud:sweep: $*" >&2; exit 1; }
+        origin=$(printf '%s' "$first" | sed -E 's|^(https://[^/]+/).*|\1|')
+        case $origin in https://*/) ;; *) stop "$first is not an https URL" ;; esac
+        while [ -n "$url" ]; do
+          n=$((n + 1))
+          [ $n -le 500 ] || stop "more than 500 pages of $first"
+          case $url in "$origin"*) ;; *) stop "the next page is not on $origin" ;; esac
+          case $url in *[[:space:][:cntrl:]\"\\]*) stop "the next page has a URL with characters that a URL does not have" ;; esac
+          docker exec -e {{.TOKEN}}{{range splitList " " "HTTPS_PROXY NO_PROXY https_proxy no_proxy"}} -e {{.}}{{end}} {{.TOOLS}} bash -c 'set -o pipefail; token=${!1}
+            case $token in "" | *[!A-Za-z0-9._~+/=-]*) echo "$1 is empty or not a token" >&2; exit 1 ;; esac
+            printf "header = \"Authorization: Bearer %s\"\nurl = \"%s\"\n" "$token" "$2" |
+              {{.CURL}} --config - --globoff --silent --show-error --fail --max-time 120 --proto "=https" | jq -c "$3"' bash {{.TOKEN}} "$url" {{.KEEP | default "." | shellQuote}} > {{.OUT}}-$n.json ||
+            stop "no answer, or one that is not JSON, from $url"
+          problem=$({{.X}} jq -s -r -L taskfiles 'include "sweep"; if length == 1 then .[0] | {{.CHECK}} else "the answer is not one JSON document" end' {{.OUT}}-$n.json) || stop "the answer of $url is not JSON"
+          [ -z "$problem" ] || stop "$problem ($url)"
+          url=$({{.X}} jq -r -L taskfiles --arg url "$first" 'include "sweep"; {{.NEXT}}' {{.OUT}}-$n.json)
+        done
+
+  # Makes plan.json of SWEEP_DIR/items.json, prints it and stops with 2 when something needs a person.
+  sweep:rank:
+    internal: true
+    silent: true
+    set: [errexit, nounset, pipefail]
+    vars:
+      SCOPE: '{{.SCOPE | default "shared"}}'
+      ALLOWED_ACCOUNTS: '{{.ALLOWED_ACCOUNTS | default ""}}'
+      MAX_RUNS: '{{.MAX_RUNS | default "3"}}'
+      MAX_RESOURCES: '{{.MAX_RESOURCES | default "40"}}'
+    cmds:
+      - >-
+        {{.X}} jq -n -L taskfiles --slurpfile table taskfiles/sweep-{{.CLOUD}}.json --slurpfile items {{.SWEEP_DIR}}/items.json
+        --arg cloud {{.CLOUD}} --arg account {{.ACCOUNT | shellQuote}} --arg scope {{.SCOPE | shellQuote}} --arg accounts {{.ALLOWED_ACCOUNTS | shellQuote}}
+        --arg max_runs {{.MAX_RUNS | shellQuote}} --arg max_resources {{.MAX_RESOURCES | shellQuote}}
+        'include "sweep"; options($cloud; $scope; $accounts; $max_runs; $max_resources; $account; now) as $o
+        | $items[0] | sweep_plan($table[0]; $o; []) + {cloud: $cloud}' > {{.SWEEP_DIR}}/plan.json.tmp
+      - mv {{.SWEEP_DIR}}/plan.json.tmp {{.SWEEP_DIR}}/plan.json
+      - '{{.X}} jq -r -L taskfiles ''include "sweep"; plan_summary'' {{.SWEEP_DIR}}/plan.json'
+      - >-
+        {{.X}} jq -e -L taskfiles 'include "sweep"; plan_needs_a_person(false) | not' {{.SWEEP_DIR}}/plan.json >/dev/null
+        || { echo "cloud:sweep:plan:{{.CLOUD}}: something above needs a person; nothing was deleted. Plan: {{.SWEEP_DIR}}/plan.json"; exit 2; }

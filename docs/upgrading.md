@@ -3,6 +3,18 @@
 Each section describes one change and what to do on a checkout or stack that predates it. All of these changes came
 after release `2026.11.16`; the newest change comes first.
 
+## Keys of `cost_tags` that start with `qcm-` are refused
+
+They are reserved for the [run tags of temporary environments](deployment.md#run-tags-of-temporary-environments). A
+stack that has such a key in `cost_tags` fails its next plan: rename the key.
+
+## EBS volumes of claims get the cost-allocation tags
+
+The `aws-ebs-csi-driver` add-on now receives the cost-allocation tags as `controller.extraVolumeTags`. The next apply
+of `aws/kubernetes` updates the add-on in place, which restarts the CSI controller. New volumes carry the tags;
+volumes that exist keep theirs. A `LoadBalancer` Service of the entry on AWS gets the tags of its load balancer as an
+annotation; whether a load balancer that exists is tagged again depends on the controller that made it ([Cost-allocation tags](deployment.md#cost-allocation-tags)).
+
 ## Data disks and new inputs of the VM modules
 
 The VM modules gained data disks, an identity, fixed private IPs and root disk settings. Every new input defaults to

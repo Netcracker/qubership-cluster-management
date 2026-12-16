@@ -15,6 +15,19 @@ variables {
   }
 }
 
+# First in the file: the labels of an existing boot disk are ignored, so this needs an empty state. The VM and the
+# data disks get theirs from the provider's default_labels.
+run "run_tags_reach_a_new_boot_disk" {
+  command = plan
+  variables {
+    run_tags = { qcm-run-id = "r-1", qcm-owner = "nightly", qcm-flow = "nightly", qcm-expires-at = "1797329400" }
+  }
+  assert {
+    condition     = google_compute_instance.vm["cp-1"].boot_disk[0].initialize_params[0].labels["qcm-expires-at"] == "1797329400"
+    error_message = "A new boot disk must carry the run tags"
+  }
+}
+
 run "private" {
   assert {
     condition     = length(google_compute_instance.vm["cp-1"].network_interface[0].access_config) == 0

@@ -38,6 +38,7 @@ No modules.
 | [aws_codeartifact_repository.chained](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/codeartifact_repository) | resource |
 | [aws_kms_alias.domain](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/kms_alias) | resource |
 | [aws_kms_key.domain](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/kms_key) | resource |
+| [terraform_data.run](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 | [aws_caller_identity.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/caller_identity) | data source |
 
 ## Inputs
@@ -52,6 +53,7 @@ No modules.
 | <a name="input_read_principals"></a> [read\_principals](#input\_read\_principals) | IAM ARNs allowed to read every repository of the domain (get a token, read packages) | `list(string)` | `[]` | no |
 | <a name="input_region"></a> [region](#input\_region) | AWS region of the resources | `string` | `"us-east-1"` | no |
 | <a name="input_repositories"></a> [repositories](#input\_repositories) | Repositories of the domain by name. `upstreams` are other repositories of this domain, searched in order; `external_connection` is a public source such as `public:npmjs`, `public:pypi` or `public:maven-central` | <pre>map(object({<br/>    description         = optional(string)<br/>    upstreams           = optional(list(string), [])<br/>    external_connection = optional(string)<br/>  }))</pre> | `{}` | no |
+| <a name="input_run_tags"></a> [run\_tags](#input\_run\_tags) | Tags of a temporary environment, all four or none: `qcm-run-id`, `qcm-owner`, `qcm-flow` (`nightly` or `dev`) and `qcm-expires-at` (UTC epoch seconds). Passed as `TF_VAR_run_tags`, never set in a stack file; other values are refused until the environment is destroyed | `map(string)` | `{}` | no |
 | <a name="input_stage"></a> [stage](#input\_stage) | Stage name, passed by Atmos from the stack context | `string` | `null` | no |
 | <a name="input_tenant"></a> [tenant](#input\_tenant) | Customer identifier, passed by Atmos from the stack context | `string` | `null` | no |
 

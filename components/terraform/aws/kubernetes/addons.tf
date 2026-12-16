@@ -37,6 +37,8 @@ module "addons_before_nodes" {
 
   cluster_name = local.cluster.name
   addons       = { for k, a in local.addons : k => a.addon if a.before_nodes }
+
+  ebs_volume_tags = local.cost_tags
 }
 
 module "addons" {
@@ -44,6 +46,8 @@ module "addons" {
 
   cluster_name = local.cluster.name
   addons       = { for k, a in local.addons : k => a.addon if !a.before_nodes }
+
+  ebs_volume_tags = local.cost_tags
 
   depends_on = [module.node_groups]
 }
