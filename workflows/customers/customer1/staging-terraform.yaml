@@ -150,11 +150,14 @@ workflows:
       - name: envoy-gateway
         command: helmfile destroy envoy-gateway
   destroy-infra:
-    description: Remove Nexus, ECR, the backup vault and the network of a stack without a cluster (task lab:destroy runs it when the state holds none)
+    description: Remove a stack without services, with its cluster if the state holds one; does not ask (task lab:destroy runs it when the state holds no cluster)
     stack: customer1-aws-staging
     steps:
       - name: nexus
         command: terraform destroy nexus -auto-approve -var=nexus_wait_for_ready=false
+      # What a failed apply of the cluster left (IAM, KMS); before the network, whose outputs its destroy reads.
+      - name: kubernetes
+        command: terraform destroy kubernetes -auto-approve
       - name: ecr
         command: terraform destroy ecr -auto-approve
       - name: backup

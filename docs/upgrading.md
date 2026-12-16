@@ -3,6 +3,21 @@
 Each section describes one change and what to do on a checkout or stack that predates it. All of these changes came
 after release `2026.11.16`; the newest change comes first.
 
+## A lab left by a failed cluster creation
+
+`task lab:destroy` used to leave what a failed cluster creation had made. On AWS it removed the network, left the IAM
+and KMS resources and reported success; on Azure it stopped at the resource group, which still held the cluster
+identity. On a lab that was destroyed this way it now stops in the `kubernetes` step, because the outputs of the network
+are gone. While the emulator of that lab runs, apply the network again and repeat the destroy:
+
+```bash
+task run -- atmos terraform apply network -s <stack> -auto-approve
+task lab:destroy
+```
+
+If the emulator is gone, remove the state of the stack
+([After a failed or interrupted run](local-development.md#after-a-failed-or-interrupted-run)).
+
 ## Data disks and new inputs of the VM modules
 
 The VM modules gained data disks, an identity, fixed private IPs and root disk settings. Every new input defaults to

@@ -270,7 +270,7 @@ tasks:
       - bash local/lab-env.sh selftest
 
   test:stacks:
-    desc: 'Validate the Atmos stacks; every dependencies.components entry names a component of the same stack; every terraform component of every stack names an existing components/terraform directory in metadata.component'
+    desc: 'Validate the Atmos stacks; every dependencies.components entry names a component of the same stack; every terraform component of every stack names an existing components/terraform directory in metadata.component; destroy-infra of a workflow file destroys every component that its other workflows do, the network last'
     deps: [tools:up]
     vars:
       # A component's own dependencies.components replaces a list set for a whole kind (`terraform.dependencies`,
@@ -287,9 +287,14 @@ tasks:
         yq -p json -o yaml -r '[.[] | .components.helmfile.kiali | select(. != null)]
         | (length | tostring) + " " + ([.[] | select([(.dependencies.components // [])[] | .component] | contains(["istio"]))]
         | length | tostring)'
+      NOT_IN_INFRA: yq -r --no-doc --from-file taskfiles/destroy-infra.yq
       TEST: '{{.ROOT_DIR}}/.local-runtime/stack-deps-test'
     cmds:
       - '{{.X}} atmos validate stacks'
+      # Most stacks run destroy-infra only after a failed deploy, so no e2e run would show a component it misses.
+      - >-
+        out=$({{.X}} sh -c "find workflows -name '*.yaml' -exec {{.NOT_IN_INFRA}} {} +") || exit 1;
+        [ -z "$out" ] || { echo "test:stacks: destroy-infra would leave resources:"; echo "$out"; exit 1; }
       - defer: rm -rf '{{.TEST}}'
       - rm -rf '{{.TEST}}' && mkdir -p '{{.TEST}}'
       - >-
@@ -316,6 +321,12 @@ tasks:
         printf 'dependencies:\n  tools:\n    yq: 4.53.6\n' > '{{.TEST}}/tools.yaml' &&
         printf 'components:\n  helmfile:\n    rel:\n      dependencies:\n        components:\n          - component: istio\n'
         > '{{.TEST}}/component.yaml'
+      - >-
+        printf '%s\n' 'workflows:' '  destroy:' '    steps:' '      - steps:' '          - command: terraform destroy a'
+        '      - command: terraform destroy b -x' '      - command: terraform destroy load-balancer'
+        '  destroy-infra:' '    steps:' '      - command: terraform destroy b' > '{{.TEST}}/workflow.yml' &&
+        out=$({{.X}} {{.NOT_IN_INFRA}} '{{.TEST}}/workflow.yml') || exit 1;
+        [ "$out" = "$(printf '%s\n' '{{.TEST}}/workflow.yml: a is missing' '{{.TEST}}/workflow.yml: network is not the last step')" ] || { echo "test:stacks: the destroy-infra check printed: $out"; exit 1; }
       - >-
         files=$({{.X}} sh -c "find '{{.TEST}}' -name '*.yaml' -exec {{.KIND_WIDE}} {} +" | sort | tr '\n' ' ') || exit 1;
         [ "$files" = '{{.TEST}}/kind-tf.yaml {{.TEST}}/kind.yaml ' ] ||

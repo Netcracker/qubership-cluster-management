@@ -247,6 +247,15 @@ OpenTofu state. If the state still holds a cluster, a later `lab:destroy` of tha
 with "prepare cannot reach it". The resources went with the emulator: remove the state of the stack,
 `components/terraform/<cloud>/*/terraform.tfstate.d/<stack>/`, before the next deploy.
 
+A cluster that was created but never became ready is still a cluster in the state: while the emulator runs,
+`lab:destroy` takes the same path and stops in prepare or when it removes the services. Nothing is installed in such a
+cluster, so destroy it with the rest of the stack directly, which does not ask; the file is the one in
+`workflows/customers/` that deployed the stack:
+
+```bash
+task run -- atmos workflow destroy-infra -f customers/customer1/staging-terraform
+```
+
 To check that nothing is left:
 
 ```bash

@@ -81,8 +81,11 @@ workflows:
       - name: envoy-gateway
         command: helmfile destroy envoy-gateway
   destroy-infra:
-    description: Remove the network of a stack without a cluster (task lab:destroy runs it when the state holds none)
+    description: Remove a stack without services, with its cluster if the state holds one; does not ask (task lab:destroy runs it when the state holds no cluster)
     stack: customer1-azure-staging
     steps:
+      # What a failed apply of the cluster left (its identity and role assignment); before the network, whose resource group holds it.
+      - name: kubernetes
+        command: terraform destroy kubernetes -input=false -auto-approve
       - name: network
         command: terraform destroy network -input=false -auto-approve
