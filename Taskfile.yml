@@ -25,11 +25,19 @@ includes:
   lint:
     taskfile: taskfiles/lint.yml
     dir: .
-  # `task cloud:sweep:plan` and `cloud:sweep:apply`: report and removal of expired temporary environments.
+  # `task cloud:sweep:plan` (also `:azure` and `:gcp`) and `cloud:sweep:apply`: report and removal of expired temporary environments.
   cloud:
     taskfile: taskfiles/sweep.yml
     dir: .
-    vars: { AWS_CLI: aws, APPLY_DIR: .local-runtime/sweep-apply, WAIT_SECONDS: '15' }
+    vars:
+      AWS_CLI: aws
+      CURL: curl
+      AZURE_API: https://management.azure.com
+      GCP_COMPUTE_API: https://compute.googleapis.com/compute/v1
+      GCP_CONTAINER_API: https://container.googleapis.com/v1
+      SWEEP_DIR: .local-runtime/sweep
+      APPLY_DIR: .local-runtime/sweep-apply
+      WAIT_SECONDS: '15'
 
 vars:
   # The dev image is named after its build input, so a checkout with another Dockerfile builds another tag instead of
@@ -272,6 +280,7 @@ tasks:
       - task: test:entry-tags
       - task: test:sweep
       - task: test:sweep:apply
+      - task: test:sweep:plan
 
   test:admission:
     desc: The lease times that lab:up admission compares sort in creation order (two throwaway Docker networks)
@@ -550,7 +559,7 @@ tasks:
         cmd: '{{.X}} atmos helmfile template {{.ITEM}} -s {{.STACK}} --skip-deps >/dev/null'
 
   test:sweep:
-    desc: 'Every AWS resource type of the modules is in taskfiles/sweep-aws.json, and the rules of taskfiles/sweep.jq never select a live, permanent or doubtful environment'
+    desc: 'Every resource type of the modules is in the table of its cloud (taskfiles/sweep-*.json), and the rules of taskfiles/sweep.jq never select a live, permanent or doubtful environment'
     deps: [tools:up]
     silent: true
     vars:
@@ -570,6 +579,28 @@ tasks:
       - >-
         for type in $({{.X}} jq -r '.[] | select(.action == "delete") | .type' taskfiles/sweep-aws.json); do
         [ "$(grep -cw "$type" taskfiles/sweep.yml)" -ge 2 ] || { echo "taskfiles/sweep.yml: sweep:apply cannot check or delete a $type"; exit 1; }; done
+      - task: sweep:cloud
+        vars: { CLOUD: azure, PREFIX: azurerm }
+      - task: sweep:cloud
+        vars: { CLOUD: gcp, PREFIX: google }
+
+  sweep:cloud:
+    internal: true
+    silent: true
+    vars:
+      TYPES:
+        sh: >-
+          find components/terraform/{{.CLOUD}} -name .terraform -prune -o -name '*.tf' -exec grep -hoE '^resource "{{.PREFIX}}_[a-z0-9_]+"' {} +
+          | cut -d'"' -f2 | sort -u | tr '\n' ' '
+    cmds:
+      - >-
+        test -n '{{.TYPES}}' || { echo 'test:sweep: no resource types found in components/terraform/{{.CLOUD}}'; exit 1; }
+      - >-
+        {{.X}} jq -r -L taskfiles 'include "sweep"; [table_problems($ARGS.positional)] | if . == [] then empty
+        else "taskfiles/sweep-{{.CLOUD}}.json:\n\(join("\n"))\n" | halt_error(1) end' taskfiles/sweep-{{.CLOUD}}.json --args {{.TYPES}}
+      - >-
+        {{.X}} jq -n -r -L taskfiles --slurpfile table taskfiles/sweep-{{.CLOUD}}.json
+        -f taskfiles/testdata/sweep/cases-{{.CLOUD}}.jq
 
   test:sweep:apply:
     desc: 'cloud:sweep:apply deletes an expired environment in the right order and makes no changing call when one of its stops applies (a stand-in for the AWS CLI, no account)'
@@ -666,6 +697,125 @@ tasks:
         [ "$rc" != 0 ] || { echo 'test:sweep:apply: sweep:plan passed without AWS'; exit 1; };
         grep -q 'Could not connect to the endpoint' {{.STANDIN}}/output.txt && [ ! -e {{.STANDIN}}/calls.txt ]
         || { cat {{.STANDIN}}/output.txt; echo 'test:sweep:apply: sweep:plan did not use the AWS CLI'; exit 1; }
+
+  test:sweep:plan:
+    desc: 'cloud:sweep:plan:azure and :gcp read every page, stop at an error, a next page on another host or a doubtful answer, give curl the token only as its input and use only GET (a stand-in for curl, no account)'
+    deps: [tools:up]
+    silent: true
+    vars:
+      S: 11111111-1111-1111-1111-111111111111
+      LIST: '[{"id":"/subscriptions/{{.S}}/resourceGroups/env-old/providers/Microsoft.Compute/disks/d","type":"Microsoft.Compute/disks","createdTime":"2023-11-14T12:00:00Z"}]'
+      OLD: '{"managed-by":"qubership-cluster-management","tenant":"t","stage":"s","environment":"env-old","qcm-run-id":"old","qcm-owner":"me","qcm-flow":"dev","qcm-expires-at":"1700000000"}'
+      AZURE_PAGE: 'https://azure.test/subscriptions/{{.S}}/resources?page=2'
+    cmds:
+      # WANT: text of the output. CALLED: text of the URLs that curl got. NOT_STORED: text that no file of the scan has. NOT_CALLED: text that none of them has. EVERY: text that all of them have.
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: an expired run, WANT: 'delete old (dev, me)', CALLED: 'resourcegroups?api-version=2021-04-01' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: the creation times are asked for, WANT: 'delete old (dev, me)', CALLED: 'resources?$expand=createdTime&api-version=2021-04-01' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: no allowed account, ALLOWED: '', WANT: 'is not in ALLOWED_ACCOUNTS' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: no subscription, SUB: '', WANT: 'Set SUBSCRIPTION', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a quote in the URL of the next page, ANSWERS: '*/resourcegroups?*|{"value":[],"nextLink":"https://azure.test/x\\"y"}', WANT: 'characters that a URL does not have', NOT_CALLED: azure.test/x, NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a line break in the URL of the next page, ANSWERS: '*/resourcegroups?*|{"value":[],"nextLink":"https://azure.test/x\\ny"}', WANT: 'characters that a URL does not have', NOT_CALLED: azure.test/x, NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a second page, ANSWERS: '*resources?*|ONCE {"value":[],"nextLink":"{{.AZURE_PAGE}}"}', WANT: 'delete old (dev, me)', CALLED: 'resources?page=2' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a foreign resource on the second page, ANSWERS: '*page=2*|{"value":{{.LIST}}}\n*resources?*|ONCE {"value":[],"nextLink":"{{.AZURE_PAGE}}"}', WANT: 'holds a resource of no run or of another run' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: settings of a resource, ANSWERS: '*resources?*|{"value":[{"id":"/subscriptions/{{.S}}/resourceGroups/env-old/providers/Microsoft.Compute/disks/d","type":"Microsoft.Compute/disks","tags":{{.OLD}},"createdTime":"2023-11-14T12:00:00Z","properties":{"customData":"s3cret"}}]}', WANT: 'delete old (dev, me)', NOT_STORED: s3cret }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a lock, ANSWERS: '*/locks?*|{"value":[{"id":"/subscriptions/{{.S}}/resourceGroups/env-old/providers/Microsoft.Authorization/locks/l"}]}', WANT: 'has a lock' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: an HTTP error, ANSWERS: '*/locks?*|FAIL 403', WANT: 'returned error: 403', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a next page on another host, ANSWERS: '*/resourcegroups?*|{"value":[],"nextLink":"https://evil.test/x"}', WANT: 'not on https://azure.test/', NOT_CALLED: evil, NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a next page on a longer host name, ANSWERS: '*/resourcegroups?*|{"value":[],"nextLink":"https://azure.test.evil.test/x"}', WANT: 'not on https://azure.test/', NOT_CALLED: evil, NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: an answer that is not JSON, ANSWERS: '*/locks?*|<html>sign in</html>', WANT: 'is not JSON', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: an answer without a list, ANSWERS: '*/locks?*|{}', WANT: 'the answer has no list', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: an empty answer, ANSWERS: '*/locks?*|', WANT: 'the answer is not one JSON document', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: an account of another cloud, ALLOWED: '111122223333', WANT: 'ALLOWED_ACCOUNTS must list subscription ids', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a subscription that is not a GUID, SUB: 'x/../y', WANT: 'Set SUBSCRIPTION', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: no token, TOKEN: '', WANT: 'Set AZURE_ACCESS_TOKEN', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: azure, NAME: a token with a quote, TOKEN: 'a"b', WANT: 'is empty or not a token', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: an expired run, WANT: 'delete old (dev, me)', CALLED: 'aggregated/forwardingRules' }
+      # Only the fields that the report needs, on every page; the settings of VMs and clusters stay in the cloud.
+      - for:
+          - 'aggregated/instances?fields=items/*/instances(selfLink,labels,creationTimestamp,deletionProtection),items/*/warning/code,warning/code,unreachables,nextPageToken'
+          - 'aggregated/disks?fields=items/*/disks(selfLink,labels,creationTimestamp,status),items/*/warning/code,warning/code,unreachables,nextPageToken'
+          - 'aggregated/addresses?fields=items/*/addresses(selfLink,labels,creationTimestamp),items/*/warning/code,warning/code,unreachables,nextPageToken'
+          - 'aggregated/forwardingRules?fields=items/*/forwardingRules(selfLink,labels,creationTimestamp),items/*/warning/code,warning/code,unreachables,nextPageToken'
+          - 'locations/-/clusters?fields=clusters(selfLink,location,resourceLabels,createTime,status),missingZones'
+        task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: the fields that are asked for, WANT: 'delete old (dev, me)', CALLED: '{{.ITEM}}', EVERY: 'fields=' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: no allowed account, ALLOWED: '', WANT: 'is not in ALLOWED_ACCOUNTS' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: no project, PROJ: '', WANT: 'Set PROJECT', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: a second page, ANSWERS: '*aggregated/disks*|ONCE {"items":{},"nextPageToken":"t 2"}\n*aggregated/disks*|{"items":{}}', WANT: 'delete old (dev, me)', CALLED: 'unreachables,nextPageToken&pageToken=t%202', EVERY: 'fields=' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: a warning, ANSWERS: '*aggregated/disks*|{"items":{"zones/z-a":{"warning":{"code":"UNREACHABLE"}}}}', WANT: 'warning UNREACHABLE', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: a warning of the whole answer, ANSWERS: '*aggregated/disks*|{"items":{},"warning":{"code":"PARTIAL_SUCCESS"}}', WANT: 'warning PARTIAL_SUCCESS', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: unreachable places, ANSWERS: '*aggregated/addresses*|{"items":{},"unreachables":["zones/z-b"]}', WANT: 'unreachable: zones/z-b', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: missing zones, ANSWERS: '*/clusters*|{"clusters":[],"missingZones":["z-b"]}', WANT: 'missing zones: z-b', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: an HTTP error, ANSWERS: '*/clusters*|FAIL 403', WANT: 'returned error: 403', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: an answer without a list, ANSWERS: '*aggregated/instances*|{}', WANT: 'the answer has no list', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: a VM with deletion protection, ANSWERS: '*aggregated/instances*|{"items":{"zones/us-central1-a":{"instances":[{"selfLink":"https://compute.test/v1/i","labels":{{.OLD}},"creationTimestamp":"2023-11-14T12:00:00Z","deletionProtection":true}]}}}', WANT: 'has deletion protection' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: an account of another cloud, ALLOWED: '111122223333', WANT: 'ALLOWED_ACCOUNTS must list project ids', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: a project that is not a project id, PROJ: 'p/../q', WANT: 'Set PROJECT', NOPLAN: 'yes' }
+      - task: sweep:plan:case
+        vars: { CLOUD: gcp, NAME: no token, TOKEN: '', WANT: 'Set GOOGLE_OAUTH_ACCESS_TOKEN', NOPLAN: 'yes' }
+
+  sweep:plan:case:
+    internal: true
+    silent: true
+    vars:
+      DIR: .local-runtime/sweep-plan-test
+      PLAN: '{{.DIR}}/sweep-{{.CLOUD}}/plan.json'
+      SUB: '{{if hasKey . "SUB"}}{{.SUB}}{{else}}11111111-1111-1111-1111-111111111111{{end}}'
+      PROJ: '{{if hasKey . "PROJ"}}{{.PROJ}}{{else}}qcm-test-project{{end}}'
+      ALLOWED: '{{if hasKey . "ALLOWED"}}{{.ALLOWED}}{{else}}{{ternary .SUB .PROJ (eq .CLOUD "azure")}}{{end}}'
+      TOKEN: '{{if hasKey . "TOKEN"}}{{.TOKEN}}{{else}}tok-secret-123{{end}}'
+    cmds:
+      - rm -rf {{.DIR}} && mkdir -p {{.DIR}} && touch {{.DIR}}/args.txt {{.DIR}}/urls.txt
+      - printf '%b\n' {{.ANSWERS | default "" | shellQuote}} > {{.DIR}}/answers.txt
+      - '{{.X}} jq -n -r -L taskfiles --arg cloud {{.CLOUD}} -f taskfiles/testdata/sweep/answers-plan.jq >> {{.DIR}}/answers.txt'
+      - >-
+        rc=0; AZURE_ACCESS_TOKEN={{.TOKEN | shellQuote}} GOOGLE_OAUTH_ACCESS_TOKEN={{.TOKEN | shellQuote}}
+        task -t taskfiles/testdata/sweep/Taskfile.yml cloud:sweep:plan:{{.CLOUD}} X={{.X | shellQuote}} TOOLS={{.TOOLS}} REPO={{.ROOT_DIR | shellQuote}} CASE={{.DIR}}
+        SCOPE=dedicated {{if .SUB}}SUBSCRIPTION={{.SUB | shellQuote}}{{end}} {{if .PROJ}}PROJECT={{.PROJ | shellQuote}}{{end}} {{if .ALLOWED}}ALLOWED_ACCOUNTS={{.ALLOWED | shellQuote}}{{end}}
+        > {{.DIR}}/output.txt 2>&1 || rc=1;
+        fail() { cat {{.DIR}}/output.txt; echo 'test:sweep:plan, {{.CLOUD}}, {{.NAME}}:' "$*"; exit 1; };
+        [ "$rc" = 1 ] || fail 'the task ended without a stop; it should end with 2 when something needs a person';
+        grep -qF -- {{.WANT | shellQuote}} {{.DIR}}/output.txt || fail 'the output misses the reason';
+        {{if .NOPLAN}}[ ! -e {{.PLAN}} ] || fail 'there is a plan in spite of the error'{{else}}[ -s {{.PLAN}} ] || fail 'there is no plan'{{end}};
+        {{if .CALLED}}grep -qF -- {{.CALLED | shellQuote}} {{.DIR}}/urls.txt || fail 'curl did not get the URL'{{else}}:{{end}};
+        {{if .EVERY}}! grep -vF -- {{.EVERY | shellQuote}} {{.DIR}}/urls.txt || fail 'curl got a URL without {{.EVERY}}'{{else}}:{{end}};
+        [ -z {{.NOT_CALLED | default "" | shellQuote}} ] || ! grep -qF -- {{.NOT_CALLED | default "" | shellQuote}} {{.DIR}}/urls.txt || fail 'curl got a URL that it must not get';
+        {{if .NOT_STORED}}! grep -rqF -- {{.NOT_STORED | shellQuote}} {{.DIR}}/sweep-{{.CLOUD}} || fail 'a setting of a resource is on the disk'{{else}}:{{end}};
+        ! grep -qF -- {{.TOKEN | shellQuote}} {{.DIR}}/output.txt {{.DIR}}/args.txt {{.DIR}}/urls.txt || [ -z {{.TOKEN | shellQuote}} ] || fail 'the token is in the output or in the arguments of curl';
+        ! grep -qE -- '(^| )(-X|--request|-d|--data[a-z-]*|-F|--form|-T|--upload-file)( |$)' {{.DIR}}/args.txt || fail 'a request that is not a GET'
 
   sweep:case:
     internal: true

@@ -1,11 +1,12 @@
 # Tasks for temporary environments in a cloud account, included by Taskfile.yml as `cloud`.
-# The rules are in taskfiles/sweep.jq (cases: `task test:sweep`), the resource types in taskfiles/sweep-aws.json.
+# The rules are in taskfiles/sweep.jq (cases: `task test:sweep`), the resource types in taskfiles/sweep-aws.json,
+# sweep-azure.json and sweep-gcp.json.
 version: '3'
 
 vars:
-  SWEEP_DIR: .local-runtime/sweep
-  # AWS_CLI, APPLY_DIR and WAIT_SECONDS are set where this file is included, so that neither the environment nor the
-  # command line can replace them: Taskfile.yml, and for the test taskfiles/testdata/sweep/Taskfile.yml.
+  # AWS_CLI, CURL, AZURE_API, GCP_COMPUTE_API, GCP_CONTAINER_API, SWEEP_DIR, APPLY_DIR and WAIT_SECONDS are set where
+  # this file is included, so that neither the environment nor the command line can replace them: Taskfile.yml, and
+  # for the test taskfiles/testdata/sweep/Taskfile.yml.
   # The credentials come from the environment of the caller; the stacks and labs do not get them (TOOLS_ENV).
   AWS: >-
     docker exec{{range splitList " " "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_ENDPOINT_URL HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy"}} -e {{.}}{{end}} {{.TOOLS}} {{.AWS_CLI}} --output json
@@ -318,3 +319,120 @@ tasks:
           {{.AWS}} kms describe-key --key-id "$arn" \
             --query '[KeyMetadata.{key: Arn, created: CreationDate, state: KeyState}]' > {{.OUT}}-key-"${arn//[:\/]/_}".json
         done
+
+  # Azure and GCP: the plan only, no task deletes there. The lists are read with HTTP GET by curl in the tools container.
+  # The token stays in the environment of the caller and reaches curl as its input, never as an argument.
+  sweep:plan:azure:
+    desc: 'Report expired temporary environments (resource groups with run tags) of an Azure subscription; reads only, the token is AZURE_ACCESS_TOKEN. SUBSCRIPTION, SCOPE=shared|dedicated, ALLOWED_ACCOUNTS, MAX_RUNS, MAX_RESOURCES'
+    silent: true
+    deps: [':tools:up']
+    set: [errexit, nounset, pipefail]
+    vars:
+      SUBSCRIPTION: '{{.SUBSCRIPTION | default ""}}'
+      SWEEP_DIR: '{{.SWEEP_DIR}}-azure'
+      URL: '{{.AZURE_API}}/subscriptions/{{.SUBSCRIPTION}}'
+      # These lists cannot be asked for single fields; settings of a resource are not written to the disk.
+      KEEP: '.value[]? |= {id, type, location, tags, managedBy, createdTime, properties: {provisioningState: .properties.provisioningState?}}'
+    preconditions:
+      - sh: case {{.SUBSCRIPTION | shellQuote}} in *[!0-9a-f-]*) exit 1 ;; ????????-????-????-????-????????????) ;; *) exit 1 ;; esac
+        msg: Set SUBSCRIPTION to the id of the subscription, a GUID in lower case
+      - sh: test -n "${AZURE_ACCESS_TOKEN:-}"
+        msg: Set AZURE_ACCESS_TOKEN to an access token of the subscription
+    cmds:
+      - rm -rf '{{.SWEEP_DIR}}' && mkdir -p -m 700 '{{.SWEEP_DIR}}'
+      - task: sweep:get
+        vars: { URL: '{{.URL}}/resourcegroups?api-version=2021-04-01', OUT: '{{.SWEEP_DIR}}/groups', CHECK: azure_page_problem, NEXT: next_link, KEEP: '{{.KEEP}}', TOKEN: AZURE_ACCESS_TOKEN }
+      - task: sweep:get
+        vars: { URL: '{{.URL}}/resources?$expand=createdTime&api-version=2021-04-01', OUT: '{{.SWEEP_DIR}}/resources', CHECK: azure_page_problem, NEXT: next_link, KEEP: '{{.KEEP}}', TOKEN: AZURE_ACCESS_TOKEN }
+      - task: sweep:get
+        vars: { URL: '{{.URL}}/providers/Microsoft.Authorization/locks?api-version=2016-09-01', OUT: '{{.SWEEP_DIR}}/locks', CHECK: azure_page_problem, NEXT: next_link, KEEP: '{{.KEEP}}', TOKEN: AZURE_ACCESS_TOKEN }
+      - >-
+        {{.X}} bash -c 'jq -n -L taskfiles --slurpfile table taskfiles/sweep-azure.json
+        --slurpfile groups <(cat {{.SWEEP_DIR}}/groups-*.json) --slurpfile resources <(cat {{.SWEEP_DIR}}/resources-*.json)
+        --slurpfile locks <(cat {{.SWEEP_DIR}}/locks-*.json)
+        "include \"sweep\"; azure_items(\$table[0]; \$groups; \$resources; \$locks)"' > {{.SWEEP_DIR}}/items.json
+      - task: sweep:rank
+        vars: { CLOUD: azure, ACCOUNT: '{{.SUBSCRIPTION}}', SWEEP_DIR: '{{.SWEEP_DIR}}' }
+
+  sweep:plan:gcp:
+    desc: 'Report expired temporary environments (labels) of a GCP project; reads only, the token is GOOGLE_OAUTH_ACCESS_TOKEN. PROJECT, SCOPE=shared|dedicated, ALLOWED_ACCOUNTS, MAX_RUNS, MAX_RESOURCES'
+    silent: true
+    deps: [':tools:up']
+    set: [errexit, nounset, pipefail]
+    vars:
+      PROJECT: '{{.PROJECT | default ""}}'
+      SWEEP_DIR: '{{.SWEEP_DIR}}-gcp'
+      URL: '{{.GCP_COMPUTE_API}}/projects/{{.PROJECT}}/aggregated'
+    preconditions:
+      - sh: case {{.PROJECT | shellQuote}} in *[!a-z0-9-]* | [!a-z]* | *-) exit 1 ;; esac; p={{.PROJECT | shellQuote}}; [ ${#p} -ge 6 ] && [ ${#p} -le 30 ]
+        msg: Set PROJECT to the id of the project, 6 to 30 lower-case letters, digits and hyphens
+      - sh: test -n "${GOOGLE_OAUTH_ACCESS_TOKEN:-}"
+        msg: Set GOOGLE_OAUTH_ACCESS_TOKEN to an access token of the project
+    cmds:
+      - rm -rf '{{.SWEEP_DIR}}' && mkdir -p -m 700 '{{.SWEEP_DIR}}'
+      # `fields`: the settings of a VM or a cluster can hold secrets (startup scripts, certificates), so nothing that the
+      # report does not need is fetched. What says that an answer is not complete must be in the list.
+      - for: [instances, disks, addresses, forwardingRules]
+        task: sweep:get
+        vars: { URL: '{{.URL}}/{{.ITEM}}?fields=items/*/{{.ITEM}}(selfLink,labels,creationTimestamp{{get (dict "instances" ",deletionProtection" "disks" ",status") .ITEM}}),items/*/warning/code,warning/code,unreachables,nextPageToken', OUT: '{{.SWEEP_DIR}}/{{.ITEM}}', CHECK: compute_page_problem, NEXT: 'next_token($url)', TOKEN: GOOGLE_OAUTH_ACCESS_TOKEN }
+      - task: sweep:get
+        vars: { URL: '{{.GCP_CONTAINER_API}}/projects/{{.PROJECT}}/locations/-/clusters?fields=clusters(selfLink,location,resourceLabels,createTime,status),missingZones', OUT: '{{.SWEEP_DIR}}/clusters', CHECK: container_page_problem, NEXT: no_next, TOKEN: GOOGLE_OAUTH_ACCESS_TOKEN }
+      - >-
+        {{.X}} bash -c 'jq -n -L taskfiles --slurpfile table taskfiles/sweep-gcp.json
+        --slurpfile instances <(cat {{.SWEEP_DIR}}/instances-*.json) --slurpfile disks <(cat {{.SWEEP_DIR}}/disks-*.json)
+        --slurpfile addresses <(cat {{.SWEEP_DIR}}/addresses-*.json) --slurpfile rules <(cat {{.SWEEP_DIR}}/forwardingRules-*.json)
+        --slurpfile clusters <(cat {{.SWEEP_DIR}}/clusters-*.json)
+        "include \"sweep\"; gcp_items(\$table[0]; \$instances; \$disks; \$addresses; \$rules; \$clusters)"' > {{.SWEEP_DIR}}/items.json
+      - task: sweep:rank
+        vars: { CLOUD: gcp, ACCOUNT: '{{.PROJECT}}', SWEEP_DIR: '{{.SWEEP_DIR}}' }
+
+  # Reads a list to its end into OUT-1.json, OUT-2.json and so on. CHECK and NEXT are functions of taskfiles/sweep.jq: what is
+  # wrong with a page, and the URL of the next one. The next URL must be on the host of the first, else the token would
+  # go elsewhere. KEEP is a jq filter for the page before it is written. Any failure stops: a missing part would look clean.
+  sweep:get:
+    internal: true
+    silent: true
+    set: [errexit, nounset, pipefail]
+    cmds:
+      - |
+        first={{.URL | shellQuote}}; url=$first; n=0
+        stop() { echo "cloud:sweep: $*" >&2; exit 1; }
+        origin=$(printf '%s' "$first" | sed -E 's|^(https://[^/]+/).*|\1|')
+        case $origin in https://*/) ;; *) stop "$first is not an https URL" ;; esac
+        while [ -n "$url" ]; do
+          n=$((n + 1))
+          [ $n -le 500 ] || stop "more than 500 pages of $first"
+          case $url in "$origin"*) ;; *) stop "the next page is not on $origin" ;; esac
+          case $url in *[[:space:][:cntrl:]\"\\]*) stop "the next page has a URL with characters that a URL does not have" ;; esac
+          docker exec -e {{.TOKEN}}{{range splitList " " "HTTPS_PROXY NO_PROXY https_proxy no_proxy"}} -e {{.}}{{end}} {{.TOOLS}} bash -c 'set -o pipefail; token=${!1}
+            case $token in "" | *[!A-Za-z0-9._~+/=-]*) echo "$1 is empty or not a token" >&2; exit 1 ;; esac
+            printf "header = \"Authorization: Bearer %s\"\nurl = \"%s\"\n" "$token" "$2" |
+              {{.CURL}} --config - --globoff --silent --show-error --fail --max-time 120 --proto "=https" | jq -c "$3"' bash {{.TOKEN}} "$url" {{.KEEP | default "." | shellQuote}} > {{.OUT}}-$n.json ||
+            stop "no answer, or one that is not JSON, from $url"
+          problem=$({{.X}} jq -s -r -L taskfiles 'include "sweep"; if length == 1 then .[0] | {{.CHECK}} else "the answer is not one JSON document" end' {{.OUT}}-$n.json) || stop "the answer of $url is not JSON"
+          [ -z "$problem" ] || stop "$problem ($url)"
+          url=$({{.X}} jq -r -L taskfiles --arg url "$first" 'include "sweep"; {{.NEXT}}' {{.OUT}}-$n.json)
+        done
+
+  # Makes plan.json of SWEEP_DIR/items.json, prints it and stops with 2 when something needs a person.
+  sweep:rank:
+    internal: true
+    silent: true
+    set: [errexit, nounset, pipefail]
+    vars:
+      SCOPE: '{{.SCOPE | default "shared"}}'
+      ALLOWED_ACCOUNTS: '{{.ALLOWED_ACCOUNTS | default ""}}'
+      MAX_RUNS: '{{.MAX_RUNS | default "3"}}'
+      MAX_RESOURCES: '{{.MAX_RESOURCES | default "40"}}'
+    cmds:
+      - >-
+        {{.X}} jq -n -L taskfiles --slurpfile table taskfiles/sweep-{{.CLOUD}}.json --slurpfile items {{.SWEEP_DIR}}/items.json
+        --arg cloud {{.CLOUD}} --arg account {{.ACCOUNT | shellQuote}} --arg scope {{.SCOPE | shellQuote}} --arg accounts {{.ALLOWED_ACCOUNTS | shellQuote}}
+        --arg max_runs {{.MAX_RUNS | shellQuote}} --arg max_resources {{.MAX_RESOURCES | shellQuote}}
+        'include "sweep"; options($cloud; $scope; $accounts; $max_runs; $max_resources; $account; now) as $o
+        | $items[0] | sweep_plan($table[0]; $o; []) + {cloud: $cloud}' > {{.SWEEP_DIR}}/plan.json.tmp
+      - mv {{.SWEEP_DIR}}/plan.json.tmp {{.SWEEP_DIR}}/plan.json
+      - '{{.X}} jq -r -L taskfiles ''include "sweep"; plan_summary'' {{.SWEEP_DIR}}/plan.json'
+      - >-
+        {{.X}} jq -e -L taskfiles 'include "sweep"; plan_needs_a_person(false) | not' {{.SWEEP_DIR}}/plan.json >/dev/null
+        || { echo "cloud:sweep:plan:{{.CLOUD}}: something above needs a person; nothing was deleted. Plan: {{.SWEEP_DIR}}/plan.json"; exit 2; }

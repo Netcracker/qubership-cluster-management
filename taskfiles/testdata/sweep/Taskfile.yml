@@ -1,5 +1,6 @@
-# The tasks of taskfiles/sweep.yml with a stand-in for the AWS CLI, for `task test:sweep:apply`, which passes X, TOOLS,
-# REPO (the checkout) and CASE (the directory of the case). No setting of the real tasks can replace the CLI.
+# The tasks of taskfiles/sweep.yml with stand-ins for the AWS CLI and for curl, for `task test:sweep:apply` and
+# `task test:sweep:plan`, which pass X, TOOLS, REPO (the checkout) and CASE (the directory of the case). No setting of
+# the real tasks can replace the CLI or curl.
 version: '3'
 
 includes:
@@ -8,6 +9,11 @@ includes:
     dir: ../../..
     vars:
       AWS_CLI: 'bash {{.REPO}}/taskfiles/testdata/sweep/aws.sh {{.REPO}}/{{.CASE}}'
+      CURL: 'bash {{.REPO}}/taskfiles/testdata/sweep/curl.sh {{.REPO}}/{{.CASE}}'
+      AZURE_API: https://azure.test
+      GCP_COMPUTE_API: https://compute.test/v1
+      GCP_CONTAINER_API: https://container.test/v1
+      SWEEP_DIR: '{{.CASE}}/sweep'
       APPLY_DIR: '{{.CASE}}/run'
       WAIT_SECONDS: '0'
 

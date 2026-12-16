@@ -1,0 +1,16 @@
+[
+  {"type": "google_container_cluster", "action": "delete", "arn": "^container:clusters$", "note": "First: its nodes hold the disks of the claims"},
+  {"type": "google_compute_forwarding_rule", "action": "delete", "arn": "^compute:forwardingRules$"},
+  {"type": "google_compute_instance", "action": "delete", "arn": "^compute:instances$", "note": "Not with deletion protection"},
+  {"type": "google_compute_disk", "action": "delete", "arn": "^compute:disks$", "note": "Also the disks of PersistentVolumeClaims (label goog-gke-volume, from the GKE documentation, not seen in a real project)"},
+  {"type": "google_compute_address", "action": "delete", "arn": "^compute:addresses$"},
+  {"type": "google_container_node_pool", "action": "covered", "by": "google_container_cluster", "arn": "^compute:(instances|disks):node$", "note": "The VMs (label goog-gke-node) and disks of the nodes; the labels are from the GKE documentation, not seen in a real project"},
+  {"type": "google_compute_target_pool", "action": "report", "note": "Cannot carry labels: the scan cannot see it"},
+  {"type": "google_compute_http_health_check", "action": "report", "note": "Cannot carry labels: the scan cannot see it"},
+  {"type": "google_compute_firewall", "action": "report", "note": "Cannot carry labels: the scan cannot see it"},
+  {"type": "google_compute_subnetwork", "action": "report", "note": "Cannot carry labels: the scan cannot see it"},
+  {"type": "google_compute_network", "action": "report", "note": "Cannot carry labels: the scan cannot see it"},
+  {"type": "google_service_account", "action": "report", "note": "Cannot carry labels: the scan cannot see it"},
+  {"type": "google_project_iam_member", "action": "report", "note": "Cannot carry labels: the scan cannot see it"},
+  {"type": "google_project_service", "action": "report", "note": "Cannot carry labels: the scan cannot see it"}
+]

@@ -1,7 +1,7 @@
 # Functions of `task cloud:sweep:plan` (taskfiles/sweep.yml): pure JSON in and out, no cloud access, so the cases in
 # taskfiles/testdata/sweep cover them. Use: jq -L taskfiles 'include "sweep"; ...'.
 # An item is {type, id, region, tags, created, state}: created in epoch seconds or null, state "pending" for a resource
-# that is already being deleted.
+# that is already being deleted. It may have stops, [{why, id}]: reasons to leave the whole run alone.
 
 def managed_by: "qubership-cluster-management";
 def run_keys: ["qcm-expires-at", "qcm-flow", "qcm-owner", "qcm-run-id"];
@@ -73,6 +73,97 @@ def runs_elsewhere($tagged; $ec2):
   [($tagged[] | {region: (.ResourceARN | split(":")[3]), tag: .Tags[]}), ($ec2[] | {region, tag: .tags[]})
     | select(.region != "" and .tag.Key == "qcm-run-id") | {region, run_id: .tag.Value}] | unique;
 
+# The first table entry whose arn pattern matches $name, or null.
+def table_entry($table; $name): [$table[] | select(.arn != null and (.arn as $re | $name | test($re)))][0];
+
+# Azure spells ids in different cases in different lists: "/subscriptions/s/resourceGroups/g/..." -> "/subscriptions/s/resourcegroups/g",
+# null for an id outside a group.
+def azure_group_key: ascii_downcase | [capture("\\A(?<g>/subscriptions/[^/]+/resourcegroups/[^/]+)(/|\\z)")] | .[0].g;
+
+# The items without those that two pages repeat. One that is there with other tags too changed while the pages were
+# read: it stops the scan, because only one of the two is true.
+def once: unique_by([(.id | ascii_downcase), .tags])
+  | (group_by(.id | ascii_downcase) | map(select(length > 1) | .[0].id)) as $changed
+  | if $changed == [] then . else error("\($changed[0] | shown) changed while the lists were read, start the task again") end;
+
+# Items of an Azure scan. $groups, $resources and $locks are the pages of the three lists. What is deleted is a
+# resource group with everything in it, so each resource is an item too and the rules for a run apply to it. A
+# resource of a run in a group that is not of this run is "elsewhere": it stays. A group that AKS made for the nodes
+# of a cluster goes with the cluster, so the group of the cluster takes over its stops, whatever tags it has itself;
+# AKS puts things without tags into it. Stops of a group: a node group with other run tags, a resource of another run
+# or of none (a child resource without our tags is part of its parent), a resource of a type that the table only
+# reports, a cluster in a node group (its own node group would be unseen), a lock on the group, in it or on the
+# subscription, or a manager that is not a cluster of the run.
+def azure_items($table; $groups; $resources; $locks):
+  ([$groups[].value[] | (.tags // {}) as $tags
+    | {id, location, tags: $tags, run: $tags["qcm-run-id"], by: (.managedBy // "" | ascii_downcase), managedBy,
+       key: (.id | azure_group_key // error("unexpected id of a group: \(shown)")), state: (if .properties.provisioningState == "Deleting" then "pending" else "alive" end)}] | once) as $all
+  | ($all | map({(.key): .}) | add // {}) as $by_key
+  | ([$resources[].value[] | (.tags // {}) as $tags
+    | {id, location, tags: $tags, run: $tags["qcm-run-id"], group: (.id | azure_group_key // ""), type: (.type | ascii_downcase), created: (.createdTime | if . == null then null else epoch end),
+       marked: any($tags | keys[]; startswith("qcm-") or IN("managed-by", "tenant", "stage", "environment"))}
+    | .child = (.type | split("/") | length > 2)] | once) as $res
+  | ([$res[] | select(.type == "microsoft.containerservice/managedclusters") | {(.id | ascii_downcase): .group}] | add // {}) as $cluster_group
+  | def node: .run != null and $by_key[$cluster_group[.by] // ""].run == .run;
+    [($all[] | . as $g | node as $node
+      | {type: (if $node then "azure_node_resource_group" else "azurerm_resource_group" end), id, region: .location, tags, used_by: [], created: null, state,
+         stops: (if .run == null or $node then [] else
+           [(select(.by != "") | {why: "is managed by something that is not a cluster of this run", id: .managedBy}),
+            (., ($all[] | select($cluster_group[.by] == $g.key)) | . as $in | ($in.key != $g.key) as $nodes
+              | (select($nodes and .run != $g.run) | {why: "has a node group without the tags of this run", id}),
+                ($res[] | select(.group == $in.key)
+                  | (select(.run != $g.run and (.marked or ((.child or $nodes) | not))) | {why: "holds a resource of no run or of another run", id}),
+                    (select(table_entry($table; .type).action == "report") | {why: "holds a resource that is never deleted", id}),
+                    (select($nodes and .type == "microsoft.containerservice/managedclusters") | {why: "has a cluster in the group of its nodes", id})),
+                ($locks[].value[] | select(.id | azure_group_key | . == $in.key) | {why: "has a lock", id})),
+            ($locks[].value[] | select(.id | azure_group_key | . == null) | {why: "has a lock", id})][:5] end)}),
+    ($res[] | ($by_key[.group] // {run: null, by: "", state: "alive"}) as $g
+      | {type: (if .run != null and .run != $g.run then "azure_resource_elsewhere"
+           else table_entry($table; .type).type // (if $g | node then "azure_node_resource_group" elif .child then "azure_child_resource" else "unknown" end) end),
+         id, region: .location, tags, used_by: [], created, state: $g.state, stops: []})];
+
+# The resources of a list of GCE pages: the lists are under the name of their scope, "zones/z", "regions/r" or "global".
+def compute_list($pages; $key): [$pages[].items | to_entries[] | .key as $scope | (.value[$key] // [])[] | . + {scope: $scope}];
+
+# Items of a GCP scan; labels are the tags. A VM or disk of a node pool is covered by the cluster of the same run,
+# without one it is a stop; a disk that carries the volume label of GKE belongs to a claim and is not covered. A VM
+# with deletion protection is a stop.
+def gcp_items($table; $instances; $disks; $addresses; $rules; $clusters):
+  def region: if startswith("zones/") then .[6:] | sub("-[a-z]\\z"; "") elif startswith("regions/") then .[8:] else . end;
+  ([$clusters[] | (.clusters // [])[] | .resourceLabels["qcm-run-id"]? // empty]) as $cluster_runs
+  | def item($short; $r; $state):
+    {type: (table_entry($table; $short).type // "unknown"), id: $r.selfLink, region: ($r.scope | region), tags: ($r.labels // {}), used_by: [],
+     stops: [(select($short | endswith(":node")) | select([$r.labels["qcm-run-id"]] - $cluster_runs != []) | {why: "belongs to a node pool, but the run has no cluster"}),
+       (select($r.deletionProtection == true) | {why: "has deletion protection"})],
+     created: ($r.creationTimestamp | if . == null then null else epoch end), state: $state};
+  def node: .labels // {} | has("goog-gke-node");
+  def node_disk: .labels // {} | has("goog-gke-node") and (has("goog-gke-volume") | not);
+  def suffix($node): if $node then ":node" else "" end;
+  [(compute_list($instances; "instances")[] | item("compute:instances\(suffix(node))"; .; "alive")),
+   (compute_list($disks; "disks")[] | item("compute:disks\(suffix(node_disk))"; .; if .status == "DELETING" then "pending" else "alive" end)),
+   (compute_list($addresses; "addresses")[] | item("compute:addresses"; .; "alive")),
+   (compute_list($rules; "forwardingRules")[] | item("compute:forwardingRules"; .; "alive")),
+   ($clusters[] | (.clusters // [])[]
+     | {type: (table_entry($table; "container:clusters").type // "unknown"), id: .selfLink, region: .location, tags: (.resourceLabels // {}), used_by: [],
+        created: (.createTime | if . == null then null else epoch end), state: (if .status == "STOPPING" then "pending" else "alive" end), stops: []})] | once;
+
+# What is wrong with one page of an answer, as text, or nothing. A page that may hide a part of the list stops the
+# scan: a missing part would look clean.
+def azure_page_problem: if (.value | type) != "array" then "the answer has no list" else empty end;
+def compute_page_problem:
+  if (.items | type) != "object" then "the answer has no list"
+  elif (.unreachables // []) != [] then "unreachable: \(.unreachables | map(shown) | join(", "))"
+  else ([.warning, (.items[] | .warning)][] | select(. != null and .code != "NO_RESULTS_ON_PAGE") | "warning \(.code | shown)") end;
+def container_page_problem:
+  if (.clusters // [] | type) != "array" then "the answer has no list"
+  elif (.missingZones // []) != [] then "missing zones: \(.missingZones | map(shown) | join(", "))"
+  else empty end;
+
+# The URL of the next page of an answer, or nothing. $url: the first URL.
+def next_link: .nextLink // empty | select(. != "");
+def next_token($url): .nextPageToken // empty | select(. != "") | "\($url)\(if $url | contains("?") then "&" else "?" end)pageToken=\(@uri)";
+def no_next: empty;
+
 # The tags that decide about a resource and differ now from the plan, as strings. $now: [{Key, Value}].
 def tags_changed($plan; $now):
   ($now | map({(.Key): .Value}) | add // {}) as $tags
@@ -85,15 +176,22 @@ def run_tags_valid:
   and (.["qcm-flow"] | IN("nightly", "dev")) and (.["qcm-expires-at"] | whole("[1-9][0-9]{9}"));
 
 def stack: [.tags.tenant, .tags.stage, .tags.environment] | if any(. == null) then null else join("/") end;
+# The ids of the accounts of a cloud: the pattern and what to call them. An AWS account has 12 digits, an Azure
+# subscription a lower-case GUID, a GCP project 6 to 30 characters.
+def account_ids: {aws: ["[0-9]{12}", "account ids of 12 digits"],
+  azure: ["[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "subscription ids (lower-case GUIDs)"],
+  gcp: ["[a-z][a-z0-9-]{4,28}[a-z0-9]", "project ids"]};
+
 # The options of the task, strings from the environment. A value that is not understood stops the task.
-def options($scope; $accounts; $max_runs; $max_resources; $account; $now):
+def options($cloud; $scope; $accounts; $max_runs; $max_resources; $account; $now):
   ($accounts | [splits("[ ,]+") | select(. != "")]) as $allowed
   | if ($scope | IN("shared", "dedicated") | not) then error("SCOPE must be shared or dedicated, not \"\($scope)\"")
     elif ($max_runs | whole("[0-9]{1,3}") | not) then error("MAX_RUNS must be a number, not \"\($max_runs)\"")
     elif ($max_resources | whole("[0-9]{1,4}") | not) then error("MAX_RESOURCES must be a number, not \"\($max_resources)\"")
-    elif ($allowed | all(whole("[0-9]{12}")) | not) then error("ALLOWED_ACCOUNTS must list account ids of 12 digits")
+    elif ($allowed | all(whole(account_ids[$cloud][0])) | not) then error("ALLOWED_ACCOUNTS must list \(account_ids[$cloud][1])")
     else {now: ($now | floor), account: $account, scope: $scope, allowed_accounts: $allowed, max_runs: ($max_runs | tonumber),
-      max_resources: ($max_resources | tonumber)} end;
+      max_resources: ($max_resources | tonumber)} + (if $cloud == "aws" then {} else {cloud: $cloud} end) end;
+def options($scope; $accounts; $max_runs; $max_resources; $account; $now): options("aws"; $scope; $accounts; $max_runs; $max_resources; $account; $now);
 
 def counts: group_by(.type) | map({(.[0].type): length}) | add // {};
 
@@ -136,7 +234,8 @@ def sweep_plan($table; $o; $elsewhere):
           (select($first != null and $expires[0] <= $first) | "it was created after its expiry"),
           (select($first != null and $expires[-1] > $first + longest_life[$items[0].tags["qcm-flow"]])
             | "the expiry is later than a \($items[0].tags["qcm-flow"]) run may live"),
-          (.[] | select(.type == "unknown") | "\(.id | shown) is of a type that is not in taskfiles/sweep-aws.json"),
+          (.[] | select(.type == "unknown") | "\(.id | shown) is of a type that is not in taskfiles/sweep-\($o.cloud // "aws").json"),
+          (.[] | .id as $id | .stops[]? | "\($id | shown) \(.why)\(if .id then ": \(.id | shown)" else "" end)"),
           (select($delete == []) | "nothing in it can be deleted by this tool")
         ] as $reasons
       | {run_id: $id, owner: .[0].tags["qcm-owner"], flow: .[0].tags["qcm-flow"], expires_at: $expires[0],

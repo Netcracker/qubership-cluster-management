@@ -260,7 +260,8 @@ export TF_VAR_run_tags='{"qcm-run-id":"dev-1234","qcm-owner":"jdoe","qcm-flow":"
 ### Report of expired environments (AWS)
 
 `task cloud:sweep:plan` lists the environments of an AWS account whose run tags have expired. It only reads;
-[`task cloud:sweep:apply`](#removal-of-expired-environments-aws) deletes. Azure and GCP have neither.
+[`task cloud:sweep:apply`](#removal-of-expired-environments-aws) deletes.
+For Azure and GCP there is [only the report](#report-for-azure-and-gcp).
 
 ```bash
 task cloud:sweep:plan REGIONS='eu-west-1 eu-central-1' SCOPE=dedicated ALLOWED_ACCOUNTS=111122223333
@@ -324,6 +325,53 @@ time; a later run of the same stack is then only reported.
 An environment whose `envoy-gateway` entry keeps the type `LoadBalancer` is only reported as well: without a controller
 of its own the cluster then creates a Classic Load Balancer, a type that the task does not know. Delete the Service of
 the entry first, or use `NodePort`.
+
+### Report for Azure and GCP
+
+```bash
+AZURE_ACCESS_TOKEN=$(az account get-access-token --query accessToken -o tsv) task cloud:sweep:plan:azure SUBSCRIPTION=11111111-1111-1111-1111-111111111111 SCOPE=dedicated ALLOWED_ACCOUNTS=11111111-1111-1111-1111-111111111111
+GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) task cloud:sweep:plan:gcp PROJECT=my-project SCOPE=dedicated ALLOWED_ACCOUNTS=my-project
+```
+
+Both only read, and no task deletes in these clouds. `delete` in the output, the plan and the type tables is therefore
+only what the report decides. The decisions, `SCOPE`, `MAX_RUNS`, `MAX_RESOURCES` and the exit status are those of the
+report for AWS. A resource whose tags change during the scan stops it: start it again. On Azure `MAX_RESOURCES` counts
+resource groups, not what is in them. The plan files are `.local-runtime/sweep-azure/plan.json` and
+`.local-runtime/sweep-gcp/plan.json`; delete the two directories when you no longer need the plans.
+
+`ALLOWED_ACCOUNTS` lists subscription ids (a GUID in lower case) or project ids. All
+regions are read. The token needs the role Reader on the subscription, or `roles/compute.viewer` and
+`roles/container.clusterViewer` on the project. It is passed to the tools container as an environment variable and to
+`curl` as input, never as an argument.
+
+Azure:
+
+- The plan lists resource groups, because a group is deleted with everything in it. The group that AKS makes for the nodes
+  goes with its cluster.
+- The tags of every resource in a group are checked like those of a resource on AWS. A run is also only reported when its
+  group, or the group of its nodes, holds a resource of another run, a container registry or a Recovery Services vault,
+  when a lock applies to one of these groups, to something in it or to the whole subscription, or when the group of the nodes
+  does not have the run tags of the cluster.
+- A resource without run tags, stack tags or `managed-by` counts as one of another run, except in the group of the nodes
+  and when it is a part of another resource, such as an extension of a VM. The OS disks of VMs have no tags (see
+  [Cost-allocation tags](#cost-allocation-tags)), so a run with VMs of the `azure/vms` component is only reported.
+- A resource of a run in a group that is not of this run is listed as one that stays.
+
+GCP:
+
+- The scan reads VMs, disks, addresses, forwarding rules and GKE clusters. It asks only for their names, labels, times
+  and states, so startup scripts, SSH keys and cluster certificates are never fetched.
+- Networks, firewall rules, target pools, health checks, service accounts and role bindings cannot carry labels, so the
+  report does not show them: look for them by the name of the environment.
+- The VMs and disks of a node pool go with the cluster; when the run has no cluster, it is only reported.
+- The disks of PersistentVolumeClaims do not go with the cluster. They and the load balancers of Services are in the
+  report only when they carry the run labels, and the `gcp/kubernetes` component does not set them there: look for them by
+  hand after a cluster is gone.
+- A run with a VM that has deletion protection is only reported. The `deletion_protection` of a cluster exists only in the
+  Terraform state, so the report cannot see it.
+
+[taskfiles/sweep-azure.json](../taskfiles/sweep-azure.json) and [taskfiles/sweep-gcp.json](../taskfiles/sweep-gcp.json) list
+what the report does with every type.
 
 ### Removal of expired environments (AWS)
 
