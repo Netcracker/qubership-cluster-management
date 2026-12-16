@@ -2,6 +2,7 @@ import:
   - customers/customer1/_defaults
 vars:
   cloud: azure
-  region: northeurope
+  region: polandcentral
+#  region: northeurope
 settings:
   local_lab: false

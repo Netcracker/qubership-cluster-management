@@ -1,0 +1,94 @@
+# Envoy Gateway: control plane (gateway-helm), Gateway API resources and an optional demo route.
+# Adapted for Kubernetes on VM stacks (Kubemarine): the Envoy data-plane Service is a NodePort, because
+# there is no cloud load balanced controller. Open the NodePort in the node NSG and forward to it from a
+# load balancer or reach it through the jump-host tunnel.
+components:
+  helmfile:
+    envoy-gateway:
+      vars:
+        # Chart version also lives in bundle/manifest.yaml (charts.envoy-gateway); offline.yaml reads it there.
+        chart_version: v1.10.1
+        # Values of the gateway-helm chart (Envoy Gateway control plane).
+        values:
+          global:
+            # Full image references: they must match app_images in bundle/manifest.yaml to pull through Nexus.
+            images:
+              envoyGateway:
+                image: docker.io/envoyproxy/gateway:v1.10.1
+              envoyProxy:
+                image: docker.io/envoyproxy/envoy:distroless-v1.40.2
+          deployment:
+            replicas: 2
+            envoyGateway:
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+          config:
+            envoyGateway:
+              logging:
+                level:
+                  default: info
+        # Values of the local gateway chart (GatewayClass, EnvoyProxy, Gateway).
+        gateway:
+          gatewayClass:
+            name: eg
+            controllerName: gateway.envoyproxy.io/gatewayclass-controller
+          envoyProxy:
+            name: eg-vm-nodeport
+            replicas: 2
+            service:
+              type: NodePort
+              # Cluster: any node forwards the NodePort to an Envoy pod (replicas are not on every node).
+              externalTrafficPolicy: Cluster
+              # Service port -> nodePort. Open this node port in the node NSG (vms component ports).
+              nodePorts:
+                "80": 30086
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                cpu: "1"
+                memory: 1Gi
+          gateway:
+            name: eg
+            namespace: default
+            className: eg
+            listener:
+              name: http
+              protocol: HTTP
+              port: 80
+            allowedRoutes:
+              namespaces:
+                from: Same
+        # Optional demo backend (go-httpbin) and HTTPRoute for a smoke test. Disable when not needed.
+        demo:
+          enabled: false
+          namespace: default
+          app:
+            name: demo-app
+            replicas: 2
+            image: docker.io/mccutchen/go-httpbin:v2.15.0
+            containerPort: 8080
+            resources:
+              requests:
+                cpu: 10m
+                memory: 32Mi
+              limits:
+                cpu: 200m
+                memory: 128Mi
+          service:
+            name: demo-app
+            port: 80
+          route:
+            name: demo
+            gateway:
+              name: eg
+              namespace: default
+            hostnames:
+              - demo.example.com
+            pathPrefix: /

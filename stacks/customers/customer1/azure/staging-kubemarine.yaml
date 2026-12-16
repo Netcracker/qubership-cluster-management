@@ -1,0 +1,67 @@
+import:
+  - customers/customer1/azure/_defaults
+  - catalog/azure/network
+  - catalog/kubemarine/azure-vms
+  - catalog/kubemarine/install
+  - catalog/kubemarine/offline
+  - catalog/helmfile/argocd
+  - catalog/helmfile/istio
+  - catalog/helmfile/kiali
+  - catalog/helmfile/minio
+  - catalog/helmfile/headlamp
+  - catalog/helmfile/envoy-gateway
+vars:
+  stage: staging-kubemarine
+  environment: customer1-azure-staging-kubemarine
+env:
+  KUBECONFIG: ../../../.local-runtime/kubeconfig-customer1-azure-staging-kubemarine.yaml
+components:
+  terraform:
+    network:
+      vars:
+        vpc_cidr: 10.60.0.0/16
+        subnets:
+          public: { cidr_block: 10.60.0.0/24 }
+          kubernetes: { cidr_block: 10.60.1.0/24, public: false }
+    jump-host:
+      vars:
+        # Operator public IP (check https://ifconfig.me if SSH times out after an IP change).
+        allowed_cidrs: ["72.56.48.237/32"]
+        vms:
+          jump: { instance_type: Standard_D2s_v5 }   # Standard_B2s is not offered in polandcentral
+    vms:
+      vars:
+        # 30086: Envoy Gateway NodePort (stacks/catalog/helmfile/envoy-gateway.yaml)
+        ports: [22, 80, 443, 6443, 30086]
+        vms: # fits the default quota: DSv5 10 + EBDSv5 10 vCPUs
+          control-plane-1: { instance_type: Standard_D2s_v5 }
+          control-plane-2: { instance_type: Standard_D2s_v5 }
+          control-plane-3: { instance_type: Standard_D2s_v5 }
+          worker-1: { instance_type: Standard_E4bds_v5 }
+          worker-2: { instance_type: Standard_E4bds_v5 }
+    kubemarine:
+      settings:
+        # 1080 is inside a Windows excluded port range under WSL mirrored networking;
+        # keep this in sync with helmfile.env below.
+        tunnel_port: 10808
+  helmfile:
+    # The catalog sets the tunnel proxy to 127.0.0.1:1080; 1080 falls inside this host's Windows excluded port range
+    # (WSL mirrored networking), so all Helmfile components use the tunnel port set above.
+    argocd:
+      env: &tunnel_proxy
+        HTTP_PROXY: socks5://127.0.0.1:10808
+        HTTPS_PROXY: socks5://127.0.0.1:10808
+    headlamp:
+      env: *tunnel_proxy
+    istio:
+      env: *tunnel_proxy
+    kiali:
+      env: *tunnel_proxy
+    minio:
+      env: *tunnel_proxy
+    envoy-gateway:
+      env: *tunnel_proxy
+      vars:
+        # go-httpbin + HTTPRoute demo.example.com for a smoke test; disable in a real environment.
+        demo:
+          enabled: true

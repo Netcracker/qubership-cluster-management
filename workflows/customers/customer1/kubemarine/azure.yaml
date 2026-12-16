@@ -40,6 +40,8 @@ workflows:
     description: 'Install apps from Nexus through the tunnel (needs open-access)'
     stack: customer1-azure-staging-kubemarine
     steps:
+    - name: envoy-gateway
+      command: helmfile apply envoy-gateway
     - name: istio
       command: helmfile apply istio
     - name: argocd

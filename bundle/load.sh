@@ -57,8 +57,14 @@ done
 echo "Pushing images to $registry"
 export DOCKER_CONFIG; DOCKER_CONFIG=$(mktemp -d); trap 'rm -rf "$DOCKER_CONFIG"' EXIT
 crane auth login "$registry" -u admin -p "$NEXUS_ADMIN_PASSWORD" --insecure 2>/dev/null
+image_dir() { echo "$bundle/images/$(tr '/:' '__' <<<"$1")"; }
 yq -r '(.images | keys[]), .app_images[]' "$bundle/manifest.yaml" | while read -r target; do
-    crane manifest --insecure "$registry/$target" >/dev/null 2>&1 ||
-        crane push --insecure "$bundle/images/$(tr '/:' '__' <<<"$target").tar" "$registry/$target"
+    dir=$(image_dir "$target")
+    [[ -s $dir/index.json ]] || { echo "No OCI image layout in $dir; rebuild the bundle with bundle/build.sh." >&2; exit 1; }
+    # The layout's single root entry is the digest crane push publishes for the tag. Re-push when the registry
+    # has no such manifest, or has a different one (for example a single-platform image from an older bundle).
+    desired=$(jq -r '.manifests[0].digest' "$dir/index.json")
+    current=$(crane digest --insecure "$registry/$target" 2>/dev/null || true)
+    [[ $current == "$desired" ]] || crane push --insecure "$dir" "$registry/$target"
 done
 echo "Nexus loaded: $NEXUS_URL/#browse/browse"

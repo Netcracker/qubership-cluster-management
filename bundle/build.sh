@@ -10,8 +10,8 @@ out=${BUNDLE_DIR:-$PWD/.local-runtime/bundle}
 manifest=${BUNDLE_MANIFEST:-bundle/manifest.yaml}
 m() { yq -r "$1" "$manifest"; }
 fetch() { [[ -s $2 ]] || { mkdir -p "$(dirname "$2")"; curl -fsSL --retry 3 -o "$2.part" "$1" && mv "$2.part" "$2"; }; }
-# A target image name as a file name: calico/node:v1 -> calico_node_v1.tar
-image_file() { echo "$out/images/$(tr '/:' '__' <<<"$1").tar"; }
+# A target image name as a directory name: calico/node:v1 -> calico_node_v1 (OCI image layout)
+image_dir() { echo "$out/images/$(tr '/:' '__' <<<"$1")"; }
 
 mkdir -p "$out"
 cp "$manifest" "$out/manifest.yaml"
@@ -42,15 +42,31 @@ fi
 echo 'Helm charts'
 mkdir -p "$out/charts"
 m '.charts[] | .chart + " " + .version + " " + .repository' | while read -r chart version repository; do
-    [[ -s $out/charts/$chart-$version.tgz ]] ||
+    if [[ -s $out/charts/$chart-$version.tgz ]]; then
+        continue
+    fi
+    if [[ $repository == oci://* ]]; then
+        helm pull "$repository/$chart" --version "$version" --destination "$out/charts"
+    else
         helm pull "$chart" --repo "$repository" --version "$version" --destination "$out/charts"
+    fi
 done
 helm repo index "$out/charts"
 
 echo 'Images'
+mkdir -p "$out/images"
 m '(.images | to_entries[] | .key + " " + .value), (.app_images[] | . + " " + .)' | while read -r target source; do
-    file=$(image_file "$target")
-    [[ -s $file ]] || { mkdir -p "$out/images"; crane pull --platform linux/amd64 "$source" "$file.part" && mv "$file.part" "$file"; }
+    dir=$(image_dir "$target")
+    if [[ -s $dir/index.json ]]; then
+        continue
+    fi
+    # No --platform filter: keep every platform and the original OCI index, so its digest stays unchanged
+    # for clients that pull the image by digest (for example Envoy Gateway's data plane).
+    rm -rf "$dir.part"
+    mkdir -p "$dir.part"
+    crane pull --format=oci "$source" "$dir.part"
+    rm -rf "$dir" && mv "$dir.part" "$dir"
+    rm -f "$dir.tar" # legacy single-platform tarball from older builds
 done
 
 echo "Bundle ready: $out ($(du -sh "$out" | cut -f1)). Move it as is (or as one tar) to the operator machine."

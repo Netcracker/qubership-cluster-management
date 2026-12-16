@@ -1,0 +1,17 @@
+# Gateway — точка входа. Для каждого Gateway Envoy Gateway
+# создаёт отдельный Deployment + Service с Envoy.
+#
+# Порт 80 (privileged) внутри контейнера Envoy мапится на 10080.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ .Values.gateway.name }}
+  namespace: {{ .Values.gateway.namespace }}
+spec:
+  gatewayClassName: {{ .Values.gateway.className }}
+  listeners:
+    - name: {{ .Values.gateway.listener.name }}
+      protocol: {{ .Values.gateway.listener.protocol }}
+      port: {{ .Values.gateway.listener.port }}
+      allowedRoutes:
+        {{- toYaml .Values.gateway.allowedRoutes | nindent 8 }}

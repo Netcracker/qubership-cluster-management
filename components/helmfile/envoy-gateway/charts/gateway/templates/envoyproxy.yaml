@@ -1,0 +1,32 @@
+# EnvoyProxy — настройки управляемого data plane (Deployment + Service Envoy).
+# Привязывается к GatewayClass через parametersRef. Создаётся Helm-релизом после control plane,
+# потому что CRD EnvoyProxy ставится чартом gateway-helm.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: {{ .Values.envoyProxy.name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService:
+        type: {{ .Values.envoyProxy.service.type }}
+        externalTrafficPolicy: {{ .Values.envoyProxy.service.externalTrafficPolicy }}
+        {{- with .Values.envoyProxy.service.nodePorts }}
+        # В кластере на VM нет cloud load balancer controller: фиксируем nodePort на Service Envoy.
+        patch:
+          type: StrategicMerge
+          value:
+            spec:
+              ports:
+                {{- range $port, $nodePort := . }}
+                - port: {{ $port }}
+                  nodePort: {{ $nodePort }}
+                {{- end }}
+        {{- end }}
+      envoyDeployment:
+        replicas: {{ .Values.envoyProxy.replicas }}
+        container:
+          resources:
+            {{- toYaml .Values.envoyProxy.resources | nindent 12 }}

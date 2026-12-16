@@ -1,0 +1,39 @@
+{{- /*
+Envoy Gateway control plane, GatewayClass/Gateway and optional demo route.
+Without nexus_charts the gateway-helm chart comes from OCI; with it (Kubemarine VM stacks), from the Nexus
+chart repository that bundle/build.sh filled.
+*/ -}}
+{{- $nexus := .Values | get "nexus_charts" "" }}
+repositories:
+{{- if $nexus }}
+  - name: envoyproxy
+    url: {{ $nexus | quote }}
+{{- else }} []
+{{- end }}
+helmDefaults:
+  wait: true
+  timeout: 600
+releases:
+  - name: envoy-gateway
+    namespace: envoy-gateway-system
+    createNamespace: true
+    chart: {{ ternary "envoyproxy/gateway-helm" "oci://docker.io/envoyproxy/gateway-helm" (ne $nexus "") | quote }}
+    version: {{ .Values.chart_version | quote }}
+    values:
+      - values.yaml.gotmpl
+  # Helmfile diffs every release before the first apply, when the Gateway API and Envoy Gateway CRDs do not exist yet.
+  - name: envoy-gateway-config
+    namespace: envoy-gateway-system
+    chart: ./charts/gateway
+    disableValidationOnInstall: true
+    needs: [envoy-gateway-system/envoy-gateway]
+    values:
+      - gateway-values.yaml.gotmpl
+  - name: envoy-gateway-demo
+    namespace: {{ .Values.demo.namespace | quote }}
+    chart: ./charts/demo
+    installed: {{ .Values.demo.enabled }}
+    disableValidationOnInstall: true
+    needs: [envoy-gateway-system/envoy-gateway-config]
+    values:
+      - demo-values.yaml.gotmpl

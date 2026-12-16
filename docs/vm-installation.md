@@ -103,7 +103,7 @@ original sources: Nexus itself, node packages, Kubemarine binaries and images, H
 Run the build where the Internet is reachable:
 
 ```bash
-bash ./bundle/build.sh   # → .local-runtime/bundle, about 2.4 GB and 10 minutes
+bash ./bundle/build.sh   # → .local-runtime/bundle, several GB and 10+ minutes
 ```
 
 | Bundle part | Nexus location | Used by |
@@ -112,7 +112,11 @@ bash ./bundle/build.sh   # → .local-runtime/bundle, about 2.4 GB and 10 minute
 | `files/…` (kubeadm, kubelet, kubectl, calicoctl, crictl, etcd) | `bundle` raw repository, `files/` | Kubemarine `registry.thirdparties` |
 | `apt/` (packages and dependencies, flat repository with `Packages`) | `bundle` raw repository, `apt/` | Kubemarine `services.packages` |
 | `charts/` with `index.yaml` | `bundle` raw repository, `charts/` (a Helm repository) | Helmfile |
-| `images/*.tar` | `images` docker repository, port 8082 | containerd on the nodes |
+| `images/<image>/` (OCI image layout) | `images` docker repository, port 8082 | containerd on the nodes |
+
+Each image is kept as an OCI layout with all platforms and its original index, so the manifest/index digest stays
+unchanged. This matters for controllers that pin an image by digest, such as Envoy Gateway's data plane: Nexus has
+to serve the exact index digest, not only a re-packed single-platform image.
 
 Kubemarine images are stored without a registry name (`kube-apiserver`, `calico/node`), because Kubemarine prefixes
 them with its mirror name. Application images keep their registry (`quay.io/argoproj/argocd`). containerd on every node
@@ -292,7 +296,7 @@ Expected durations; most of the time is Kubemarine and the bundle upload:
 | `network` | 1–2 min |
 | `open-access` | 2–4 min |
 | `nodes` | 2–4 min |
-| `nexus` (2.4 GB uploaded through the tunnel) | 10–40 min, depends on the upload speed |
+| `nexus` (`images/` uploaded through the tunnel) | 10–40 min, depends on the upload speed |
 | `kubemarine` | 30–60 min |
 | `access` | 1–5 min |
 | `apps` | 10–15 min |
