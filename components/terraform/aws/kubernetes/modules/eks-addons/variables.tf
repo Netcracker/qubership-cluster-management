@@ -25,3 +25,9 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "ebs_volume_tags" {
+  description = "Tags of the EBS volumes that the `aws-ebs-csi-driver` add-on creates from now on (`controller.extraVolumeTags`); existing volumes keep theirs"
+  type        = map(string)
+  default     = {}
+}

@@ -205,7 +205,8 @@ terraform:
 
 Only the cloud modules (`components/terraform/aws|azure|gcp/*`) declare it. `kubernetes/*` and `kubemarine` create
 in-cluster objects, not cloud resources, so they are not tagged; OpenTofu warns about the undeclared value there and
-ignores it.
+ignores it. On AWS the cluster itself creates the load balancer of the entry Service (type `LoadBalancer`), so a stack
+that uses one sets the same `cost_tags` in `components.helmfile.envoy-gateway.vars` too.
 
 **Replaced tags.** Before these tags the modules set `Environment` and `ManagedBy = "terraform"` (AWS, Azure VMs) and
 the labels `environment` and `managed_by = "terraform"` (GCP VMs). They are gone: the next apply of an existing stack
@@ -221,9 +222,42 @@ checks it); copies, not a symlink, because a Windows checkout without `core.syml
 
 | Cloud | How | Not tagged |
 |---|---|---|
-| AWS | Provider `default_tags`; the EC2 root volumes explicitly (`root_block_device.tags`) | None |
-| GCP | Provider `default_labels`; the GKE node VMs and disks through `node_config.resource_labels` (updated in place); the VM boot disks through `boot_disk.initialize_params.labels` | Boot disks of VMs that existed before the labels: `initialize_params` is ForceNew, so the labels are ignored on existing VMs (`ignore_changes`) instead of recreating them |
-| Azure | `tags` on each taggable resource; the AKS node pool (`default_node_pool.tags`: the scale set and its instances); the cluster tags reach the node resource group and the resources AKS creates there (load balancer, public IPs, NSG, route table, identities) | OS disks of the VMs (`os_disk` has no tags, and VM tags are not copied to the disk) and of the AKS nodes. Cover them with Azure Cost Management tag inheritance (subscription or resource group tags applied to the cost records) |
+| AWS | Provider `default_tags`; the EC2 root volumes explicitly (`root_block_device.tags`); the EBS volumes of PersistentVolumeClaims through `controller.extraVolumeTags` of the `aws-ebs-csi-driver` add-on; the load balancer of the entry Service through its `aws-load-balancer-additional-resource-tags` annotation | Volumes of claims that existed before the add-on had the tags; volumes of a CSI driver that the stack does not manage (`enabled: false`); load balancers of other `LoadBalancer` Services |
+| GCP | Provider `default_labels`; the GKE node VMs and disks through `node_config.resource_labels` (updated in place); the VM boot disks through `boot_disk.initialize_params.labels` | Boot disks of VMs that existed before the labels: `initialize_params` is ForceNew, so the labels are ignored on existing VMs (`ignore_changes`) instead of recreating them. Disks of PersistentVolumeClaims and load balancers of Services: the cluster creates them, and the component sets labels only on the cluster and its nodes |
+| Azure | `tags` on each taggable resource; the AKS node pool (`default_node_pool.tags`: the scale set and its instances); the cluster tags reach the node resource group and the resources AKS creates there (load balancer, public IPs, NSG, route table, identities) | OS disks of the VMs (`os_disk` has no tags, and VM tags are not copied to the disk) and of the AKS nodes; disks of PersistentVolumeClaims, on which the component sets no tags. Cover them with Azure Cost Management tag inheritance (subscription or resource group tags applied to the cost records) |
+
+### Run tags of temporary environments
+
+An environment that lives for one test run or one working day carries four more tags. They say which run owns a
+resource and when it may be removed:
+
+| Tag | Value |
+|---|---|
+| `qcm-run-id` | Id of the run, unique per environment: lowercase letters, digits, `_` and `-`, up to 63 |
+| `qcm-owner` | Who started it: a login in the same format, or `nightly` |
+| `qcm-flow` | `nightly` or `dev` |
+| `qcm-expires-at` | End of life, UTC epoch seconds |
+
+Pass them in the environment as one JSON object, the same for every command of the run:
+
+```bash
+export TF_VAR_run_tags='{"qcm-run-id":"dev-1234","qcm-owner":"jdoe","qcm-flow":"dev","qcm-expires-at":"1797329400"}'
+```
+
+- All four or none. A plan with a part of them, another key or a malformed value fails.
+- They belong to temporary environments only, so they are never set in a stack file, and `cost_tags` refuses keys that
+  start with `qcm-`. Unset `TF_VAR_run_tags` before you work on a permanent stack: an apply with it marks that stack
+  as temporary, and nothing refuses it. Unset means unset or `{}`; an empty value fails.
+- They are fixed for the life of the environment. The state of each OpenTofu component keeps the values of its first
+  apply, and a later plan with other values fails before it changes anything. To keep an environment longer, set a
+  later expiry when you create it. `destroy` works with any valid values, or with none.
+- A later apply **without** the variable is not refused: it removes the tags, replaces the nodes of EKS node groups
+  (their launch template changes), and the next apply may then set other values. Keep the variable set until the
+  environment is destroyed.
+- Helmfile has no such check. `envoy-gateway` writes the values of the current shell to the load balancer, so apply it
+  with the same variable as the rest. In a workflow that runs the OpenTofu components first, they stop other values.
+
+Nothing in this repository removes an expired environment yet; the tags only make it visible.
 
 ## Existing infrastructure (AWS)
 

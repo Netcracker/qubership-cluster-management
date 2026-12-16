@@ -38,6 +38,7 @@ No modules.
 | [azurerm_container_registry.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/container_registry) | resource |
 | [azurerm_role_assignment.extra](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/role_assignment) | resource |
 | [azurerm_role_assignment.kubelet_pull](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/role_assignment) | resource |
+| [terraform_data.run](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 
 ## Inputs
 
@@ -52,6 +53,7 @@ No modules.
 | <a name="input_name"></a> [name](#input\_name) | Registry name (5-50 letters and digits, unique in Azure); null derives it from `environment` | `string` | `null` | no |
 | <a name="input_public_network_access_enabled"></a> [public\_network\_access\_enabled](#input\_public\_network\_access\_enabled) | Reach the registry from public networks; a private registry needs the Premium SKU and a private endpoint | `bool` | `true` | no |
 | <a name="input_role_assignments"></a> [role\_assignments](#input\_role\_assignments) | Further role assignments on the registry, for example AcrPush for a CI identity | <pre>list(object({<br/>    principal_id         = string<br/>    role_definition_name = string<br/>  }))</pre> | `[]` | no |
+| <a name="input_run_tags"></a> [run\_tags](#input\_run\_tags) | Tags of a temporary environment, all four or none: `qcm-run-id`, `qcm-owner`, `qcm-flow` (`nightly` or `dev`) and `qcm-expires-at` (UTC epoch seconds). Passed as `TF_VAR_run_tags`, never set in a stack file; other values are refused until the environment is destroyed | `map(string)` | `{}` | no |
 | <a name="input_sku"></a> [sku](#input\_sku) | Registry SKU: `Basic`, `Standard` or `Premium` (private endpoints and geo-replication need Premium) | `string` | `"Standard"` | no |
 | <a name="input_stage"></a> [stage](#input\_stage) | Stage name, passed by Atmos from the stack context | `string` | `null` | no |
 | <a name="input_tenant"></a> [tenant](#input\_tenant) | Customer identifier, passed by Atmos from the stack context | `string` | `null` | no |

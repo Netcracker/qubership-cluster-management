@@ -28,6 +28,7 @@ No modules.
 | [azurerm_kubernetes_cluster.main](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/kubernetes_cluster) | resource |
 | [azurerm_role_assignment.network](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/role_assignment) | resource |
 | [azurerm_user_assigned_identity.cluster](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/user_assigned_identity) | resource |
+| [terraform_data.run](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 
 ## Inputs
 
@@ -44,6 +45,7 @@ No modules.
 | <a name="input_kubernetes_version"></a> [kubernetes\_version](#input\_kubernetes\_version) | Kubernetes version of the cluster; null takes the AKS default | `string` | `null` | no |
 | <a name="input_manage_network_role_assignment"></a> [manage\_network\_role\_assignment](#input\_manage\_network\_role\_assignment) | Create the AKS subnet role assignment; disable only for emulators without Azure RBAC APIs | `bool` | `true` | no |
 | <a name="input_node_count"></a> [node\_count](#input\_node\_count) | Number of nodes of the default node pool | `number` | `2` | no |
+| <a name="input_run_tags"></a> [run\_tags](#input\_run\_tags) | Tags of a temporary environment, all four or none: `qcm-run-id`, `qcm-owner`, `qcm-flow` (`nightly` or `dev`) and `qcm-expires-at` (UTC epoch seconds). Passed as `TF_VAR_run_tags`, never set in a stack file; other values are refused until the environment is destroyed | `map(string)` | `{}` | no |
 | <a name="input_service_cidr"></a> [service\_cidr](#input\_service\_cidr) | IPv4 range of the Kubernetes services; must not overlap the VNet | `string` | `"172.20.0.0/16"` | no |
 | <a name="input_stage"></a> [stage](#input\_stage) | Stage name, passed by Atmos from the stack context | `string` | `null` | no |
 | <a name="input_tenant"></a> [tenant](#input\_tenant) | Customer identifier, passed by Atmos from the stack context | `string` | `null` | no |

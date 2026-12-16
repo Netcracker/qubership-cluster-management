@@ -1,2 +1,35 @@
+{{- /*
+On AWS the cluster creates the load balancer of a LoadBalancer Service, not OpenTofu, so its cost-allocation and run
+tags (docs/deployment.md#cost-allocation-tags) go into an annotation. A value the stack sets there comes first.
+*/ -}}
+{{- $entry := .Values.entry }}
+{{- if and (eq (.Values | get "cloud" "") "aws") (eq ($entry | get "service.type" "LoadBalancer") "LoadBalancer") }}
+{{- $tags := dict }}
+{{- range $k, $v := .Values | get "cost_tags" dict }}
+{{- if hasPrefix "qcm-" $k }}{{ fail "cost_tags: keys that start with qcm- are reserved for run_tags" }}{{ end }}
+{{- if not (and (regexMatch "^[a-z][a-z0-9_-]{0,62}$" $k) (regexMatch "^[a-z0-9_-]{0,63}$" (toString $v))) }}{{ fail "cost_tags: only lowercase letters, digits, _ and -, as in cost_tags.tf" }}{{ end }}
+{{- $_ := set $tags $k $v }}
+{{- end }}
+{{- /* The rules of run_tags in cost_tags.tf: all four or none. */ -}}
+{{- $run := env "TF_VAR_run_tags" | default "{}" | fromYaml }}
+{{- if $run }}
+{{- $name := "^[a-z0-9][a-z0-9_-]{0,62}$" }}
+{{- range $k, $re := dict "qcm-run-id" $name "qcm-owner" $name "qcm-flow" "^(nightly|dev)$" "qcm-expires-at" "^[1-9][0-9]{9}$" }}
+{{- if or (ne (len $run) 4) (not (hasKey $run $k)) (not (regexMatch $re (toString (index $run $k)))) }}{{ fail "TF_VAR_run_tags must be a JSON object with the four run tags" }}{{ end }}
+{{- $_ := set $tags $k (index $run $k) }}
+{{- end }}
+{{- end }}
+{{- range $k := list "tenant" "stage" "environment" "cloud" }}
+{{- with $.Values | get $k "" }}{{ $_ := set $tags $k (regexReplaceAll "[^a-z0-9_-]" (lower .) "-" | trunc 63) }}{{ end }}
+{{- end }}
+{{- $_ := set $tags "managed-by" "qubership-cluster-management" }}
+{{- $key := "service.beta.kubernetes.io/aws-load-balancer-additional-resource-tags" }}
+{{- $annotations := $entry | get "service.annotations" dict }}
+{{- $pairs := list }}
+{{- /* index, not get: the helmfile get splits the key at its dots. */ -}}
+{{- if hasKey $annotations $key }}{{ $pairs = append $pairs (index $annotations $key) }}{{ end }}
+{{- range $k := keys $tags | sortAlpha }}{{ $pairs = append $pairs (printf "%s=%s" $k (toString (index $tags $k))) }}{{ end }}
+{{- $entry = merge (dict "service" (dict "annotations" (dict $key (join "," $pairs)))) $entry }}
+{{- end }}
 class: {{ .Values | get "class" "envoy" | quote }}
-{{ .Values.entry | toYaml }}
+{{ $entry | toYaml }}

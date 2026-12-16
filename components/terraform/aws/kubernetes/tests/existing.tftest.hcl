@@ -56,6 +56,8 @@ mock_provider "aws" {
 
 # The stack catalog of the component (stacks/catalog/aws/kubernetes.yaml), with one node group.
 variables {
+  run_tags = {} # whatever TF_VAR_run_tags holds in this shell
+
   stage        = "staging"
   environment  = "t-s"
   subnet_ids   = { a = "subnet-a", b = "subnet-b" }
@@ -293,5 +295,22 @@ run "security_groups_and_key_pass_to_the_launch_template" {
   assert {
     condition     = module.node_groups["general"].ami_info[0].image_id == "ami-00000000000000000"
     error_message = "the node group plans with the extra security group and key"
+  }
+}
+
+run "the_ebs_csi_addon_gets_the_cost_and_run_tags" {
+  command = plan
+  variables {
+    run_tags = { qcm-run-id = "r-1", qcm-owner = "nightly", qcm-flow = "nightly", qcm-expires-at = "1797329400" }
+  }
+  assert {
+    condition = jsondecode(merge(
+      module.addons_before_nodes.configuration_values, module.addons.configuration_values
+    )["aws-ebs-csi-driver"]).controller.extraVolumeTags == { for k, v in local.cost_tags : k => v }
+    error_message = "volumes of claims must carry the tags of the component"
+  }
+  assert {
+    condition     = local.cost_tags["qcm-expires-at"] == "1797329400"
+    error_message = "the run tags are part of the tags of the component"
   }
 }

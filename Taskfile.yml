@@ -67,6 +67,7 @@ vars:
     LOGS_UPLOAD_URL LOGS_GCS_HMAC_ACCESS_ID LOGS_GCS_HMAC_SECRET AWS_ENDPOINT_URL_S3
     QCM_SEED_VPC_ID QCM_SEED_SUBNET_A_ID QCM_SEED_SUBNET_B_ID QCM_SEED_NODE_SECURITY_GROUP_ID
     QCM_SEED_NEXUS_SECURITY_GROUP_ID QCM_SEED_NODE_ROLE_ARN QCM_SEED_EBS_CSI_ROLE_ARN QCM_SEED_KMS_KEY_ARN QCM_SEED_CLUSTER_NAME
+    TF_VAR_run_tags
   # Prefix that runs a command in the tools container (no stdin: it would swallow the caller's).
   X: >-
     docker exec{{range splitList " " .TOOLS_ENV}} -e {{.}}{{end}} -w "{{.ROOT_DIR}}" {{.TOOLS}}
@@ -263,6 +264,7 @@ tasks:
       - task: test:upgrade-plan-filter
       - task: test:admission
       - task: test:crds
+      - task: test:entry-tags
 
   test:admission:
     desc: The lease times that lab:up admission compares sort in creation order (two throwaway Docker networks)
@@ -375,7 +377,8 @@ tasks:
       # Locks are part of the change under review: init must not rewrite them.
       - '{{.X}} tofu -chdir={{.MODULE}} init -backend=false -input=false -lockfile=readonly -no-color >/dev/null'
       - '{{.X}} tofu -chdir={{.MODULE}} validate -no-color'
-      - cmd: '{{.X}} tofu -chdir={{.MODULE}} test -no-color'
+      # The run tags of a temporary environment in this shell are not an input of the tests.
+      - cmd: '{{.X}} env -u TF_VAR_run_tags tofu -chdir={{.MODULE}} test -no-color'
         if: test -d {{.MODULE}}/tests
 
   test:lab-fixtures:
@@ -538,6 +541,43 @@ tasks:
     cmds:
       - for: [envoy-gateway, istio, argocd, kiali, minio, headlamp]
         cmd: '{{.X}} atmos helmfile template {{.ITEM}} -s {{.STACK}} --skip-deps >/dev/null'
+
+  test:entry-tags:
+    desc: 'On AWS the LoadBalancer Service of the entry carries the cost-allocation and run tags for its load balancer; a NodePort Service does not, and incomplete run tags fail'
+    deps: [tools:up]
+    vars:
+      RENDER: atmos helmfile template envoy-gateway -s customer1-aws-staging --skip-deps --selector name=entry
+      KEY: aws-load-balancer-additional-resource-tags
+      RUN: '{"qcm-run-id":"r-1","qcm-owner":"nightly","qcm-flow":"nightly","qcm-expires-at":1797329400}'
+      OUT: .local-runtime/entry-tags
+    cmds:
+      - for: [LoadBalancer, NodePort]
+        cmd: >-
+          docker exec -e TF_VAR_run_tags={{.RUN | shellQuote}} -w "{{.ROOT_DIR}}" {{.TOOLS}}
+          {{.RENDER}} --global-options='--state-values-set=entry.service.type={{.ITEM}},cost_tags.cost-center=1234'
+          > {{.OUT}}-{{.ITEM}}
+      - >-
+        for t in cost-center=1234 tenant= stage= environment= cloud=aws managed-by=qubership-cluster-management qcm-run-id=r-1 qcm-owner=nightly
+        qcm-flow=nightly qcm-expires-at=1797329400; do
+        grep -F {{.KEY}} {{.OUT}}-LoadBalancer | grep -qF "$t" || { echo "test:entry-tags: no $t on the load balancer"; exit 1; }; done
+      - '! grep -F {{.KEY}} {{.OUT}}-NodePort || { echo "test:entry-tags: a NodePort Service has no load balancer to tag"; exit 1; }'
+      - for:
+          - '{"qcm-run-id":"r-1","qcm-owner":"nightly","qcm-flow":"nightly"}'
+          - '{"qcm-expires-at":"1797329400"}'
+          - '{"qcm-run-id":"r-1","qcm-owner":"nightly","qcm-flow":"nightly","qcm-expires-at":"tomorrow"}'
+        cmd: >-
+          ! docker exec -e TF_VAR_run_tags={{.ITEM | shellQuote}} -w "{{.ROOT_DIR}}" {{.TOOLS}} {{.RENDER}}
+          --global-options='--state-values-set=entry.service.type=LoadBalancer' > {{.OUT}}-refused 2>&1
+          && grep -qF 'TF_VAR_run_tags must be a JSON object' {{.OUT}}-refused
+      - >-
+        ! docker exec -w "{{.ROOT_DIR}}" {{.TOOLS}} {{.RENDER}}
+        --global-options='--state-values-set=entry.service.type=LoadBalancer,cost_tags.qcm-owner=x' > {{.OUT}}-refused 2>&1
+        && grep -qF 'reserved for run_tags' {{.OUT}}-refused
+      # A "=" or "," in a value would become another tag in the annotation.
+      - >-
+        ! docker exec -w "{{.ROOT_DIR}}" {{.TOOLS}} {{.RENDER}}
+        --global-options='--state-values-set=entry.service.type=LoadBalancer,cost_tags.owner=a=b' > {{.OUT}}-refused 2>&1
+        && grep -qF 'only lowercase letters, digits' {{.OUT}}-refused
 
   # --- Vendored CRDs of envoy-gateway --------------------------------------------------------------------------
 

@@ -45,6 +45,7 @@ No modules.
 | [aws_iam_role_policy_attachment.backup](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy_attachment) | resource |
 | [aws_kms_alias.vault](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/kms_alias) | resource |
 | [aws_kms_key.vault](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/kms_key) | resource |
+| [terraform_data.run](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 | [aws_partition.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/partition) | data source |
 
 ## Inputs
@@ -59,6 +60,7 @@ No modules.
 | <a name="input_local_endpoint"></a> [local\_endpoint](#input\_local\_endpoint) | Floci endpoint of the local lab; null uses the real cloud APIs and the normal credential chain | `string` | `null` | no |
 | <a name="input_plans"></a> [plans](#input\_plans) | Backup plans by name. A resource joins a plan through the tag `backup-plan = <name>` (the `backup_plan` var of `aws/nexus` and `aws/vms`) or through `resource_arns`. A rule copies to `copy_to_vault_arn` when it is set | <pre>map(object({<br/>    rules = map(object({<br/>      schedule                  = string<br/>      start_window_minutes      = optional(number, 60)<br/>      completion_window_minutes = optional(number, 180)<br/>      cold_storage_after_days   = optional(number)<br/>      delete_after_days         = number<br/>      copy_to_vault_arn         = optional(string)<br/>      copy_delete_after_days    = optional(number)<br/>    }))<br/>    resource_arns = optional(list(string), [])<br/>  }))</pre> | `{}` | no |
 | <a name="input_region"></a> [region](#input\_region) | AWS region of the resources | `string` | `"us-east-1"` | no |
+| <a name="input_run_tags"></a> [run\_tags](#input\_run\_tags) | Tags of a temporary environment, all four or none: `qcm-run-id`, `qcm-owner`, `qcm-flow` (`nightly` or `dev`) and `qcm-expires-at` (UTC epoch seconds). Passed as `TF_VAR_run_tags`, never set in a stack file; other values are refused until the environment is destroyed | `map(string)` | `{}` | no |
 | <a name="input_stage"></a> [stage](#input\_stage) | Stage name, passed by Atmos from the stack context | `string` | `null` | no |
 | <a name="input_tenant"></a> [tenant](#input\_tenant) | Customer identifier, passed by Atmos from the stack context | `string` | `null` | no |
 | <a name="input_vault_lock"></a> [vault\_lock](#input\_vault\_lock) | Vault lock in governance mode (removable by an IAM principal with the right permission), or null for none. A compliance lock is not offered: it cannot be removed and would keep the vault forever | <pre>object({<br/>    min_retention_days = number<br/>    max_retention_days = number<br/>  })</pre> | `null` | no |

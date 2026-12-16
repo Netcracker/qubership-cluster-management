@@ -37,6 +37,7 @@ No modules.
 | [aws_ecr_replication_configuration.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/ecr_replication_configuration) | resource |
 | [aws_ecr_repository.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/ecr_repository) | resource |
 | [aws_ecr_repository_policy.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/ecr_repository_policy) | resource |
+| [terraform_data.run](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 | [aws_caller_identity.current](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/caller_identity) | data source |
 
 ## Inputs
@@ -51,6 +52,7 @@ No modules.
 | <a name="input_region"></a> [region](#input\_region) | AWS region of the resources | `string` | `"us-east-1"` | no |
 | <a name="input_replication_regions"></a> [replication\_regions](#input\_replication\_regions) | Regions the registry replicates every repository to; empty for none | `list(string)` | `[]` | no |
 | <a name="input_repositories"></a> [repositories](#input\_repositories) | ECR repositories by name. Tags are immutable and images scanned on push by default; the lifecycle policy keeps the last `keep_last_images` tagged images and expires untagged ones after `expire_untagged_after_days`. `pull_principals` are IAM ARNs allowed to pull | <pre>map(object({<br/>    image_tag_mutability       = optional(string, "IMMUTABLE")<br/>    scan_on_push               = optional(bool, true)<br/>    force_delete               = optional(bool, false)<br/>    keep_last_images           = optional(number, 30)<br/>    expire_untagged_after_days = optional(number, 7)<br/>    pull_principals            = optional(list(string), [])<br/>  }))</pre> | `{}` | no |
+| <a name="input_run_tags"></a> [run\_tags](#input\_run\_tags) | Tags of a temporary environment, all four or none: `qcm-run-id`, `qcm-owner`, `qcm-flow` (`nightly` or `dev`) and `qcm-expires-at` (UTC epoch seconds). Passed as `TF_VAR_run_tags`, never set in a stack file; other values are refused until the environment is destroyed | `map(string)` | `{}` | no |
 | <a name="input_scan_type"></a> [scan\_type](#input\_scan\_type) | Registry scanning: `BASIC` (on push) or `ENHANCED` (continuous, Amazon Inspector); null leaves the registry setting as it is | `string` | `null` | no |
 | <a name="input_stage"></a> [stage](#input\_stage) | Stage name, passed by Atmos from the stack context | `string` | `null` | no |
 | <a name="input_tenant"></a> [tenant](#input\_tenant) | Customer identifier, passed by Atmos from the stack context | `string` | `null` | no |
